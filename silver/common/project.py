@@ -622,11 +622,15 @@ class Project:
         return files
 
     # ── deliverables (loaded once, on first use) ───────────────────────────
+    # Bronze saves sheets that are not in its config as '<file>_extra_<sheet>' (e.g. d4_defect_report_extra_summary,
+    # d4_extra_nsv_nhai_one_format_l1_extra_potholes): never read as a D4 deliverable.
+    EXTRA_FILES = ('_extra_',)
+
     @cached_property
     def d4_long(self):
-        files = (self.find_files('d4', 'defect', 'report') or
+        files = (self.find_files('d4', 'defect', 'report', exclude=self.EXTRA_FILES) or
                  self.locate('d4', 'D4 defect report', ('data_sheet',),
-                             [('rut depth',), ('roughness',), ('@ 10 mtr',)]))
+                             [('rut depth',), ('roughness',), ('@ 10 mtr',)], exclude=self.EXTRA_FILES))
         if files:
             self.sources_used.setdefault('D4 defect report', f"{os.path.basename(files[0])} (by name)")
         if not files:
@@ -638,10 +642,11 @@ class Project:
     @cached_property
     def potholes_src(self):
         """NHAI One pothole sheet (one row per pothole). Never the pothole IMAGE list."""
+        skip = ('image', 'defect_report', 'data_sheet') + self.EXTRA_FILES
         files = self.locate('d4', 'D4 NHAI One potholes', ('nhai_one', 'pothole'),
-                            [('from_ch_km',), ('area',)], exclude=('image', 'defect_report', 'data_sheet'))
+                            [('from_ch_km',), ('area',)], exclude=skip)
         if not files:
-            files = self.find_files('d4', 'pothole', exclude=('defect_report', 'data_sheet', 'image'))
+            files = self.find_files('d4', 'pothole', exclude=skip)
         return self.read_any(files[0]) if files else pd.DataFrame()
 
     @cached_property

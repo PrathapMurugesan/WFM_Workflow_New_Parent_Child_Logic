@@ -144,3 +144,41 @@ def test_parquet_and_csv_of_one_table_are_read_once(tmp_path, monkeypatch):
     df.to_csv(folder / "master_pothole.csv", index=False)
     monkeypatch.setattr(config, "SILVER_SCOPE", [{"Zone": "B", "Phase": "1", "Cycle": "1", "UPC": "N/1"}])
     assert len(load_silver(tmp_path, "master_pothole")) == 2
+
+
+def test_cracking_tables_without_any_file_are_empty_and_gold_still_runs(tmp_path, monkeypatch):
+    """A survey with no cracking data has no master_cracking_* in silver: the run reads them as empty tables, the
+    survey's roughness / rutting rows are still built and its cracking values stay empty (no FileNotFoundError)."""
+    import pandas as pd
+    from ris_kpi import config
+    from ris_kpi.common.silver import load_silver
+    from ris_kpi.ris_view.intermediate_10m import build_intermediate_10m, ca_only, cracking_10m, line_defect_10m
+    from ris_kpi.ris_view.status import add_open_status, add_status, case_status
+
+    monkeypatch.setattr(config, "SILVER_SCOPE", [{"Zone": "B", "Phase": "2", "Cycle": "1", "UPC": "N/09011/01002/RJ"}])
+    crack_ca = load_silver(tmp_path, config.CRACKING_TABLES["ca"])
+    crack_child = load_silver(tmp_path, config.CRACKING_TABLES["child_10m"])
+    assert crack_ca.empty and crack_child.empty
+
+    # silver_status step (new survey and DB update) on the empty table
+    assert add_open_status(crack_ca, "cracking_child_ca").empty
+    ref = pd.DataFrame({"defect_collection": ["cracking_child_ca"], "defect_id": ["x"], "id": ["r1"]})
+    cases = case_status(pd.DataFrame({"defect_reference_id": ["r1"], "current_status": ["OPEN"]}))
+    crack_ca = add_status(crack_ca, "cracking_child_ca", ref, cases, silver_key=config.RisView.STATUS_KEY)
+    assert crack_ca.empty and "final_status" in crack_ca.columns
+
+    # intermediate step: roughness / rutting rows of the survey, cracking empty
+    survey = {"upc": "N/09011/01002/RJ", "zone": "B", "phase": "2", "cycle": "1", "source_system": "NSV",
+              "detected_on": "2026-01-05"}
+    rows = lambda **c: pd.DataFrame({**{k: [v] * len(next(iter(c.values()))) for k, v in survey.items()}, **c})
+    parent = rows(parent_id=["P1"], breach_flag=["1"], final_status=["Open"])
+    ca = rows(id=["C1"], parent_id=["P1"], lane=["L1"], end_chainage=["20"], breach_flag=["1"])
+    child = rows(parent_id=["P1", "P1"], lane=["L1", "L1"], start_chainage=["0", "10"], end_chainage=["10", "20"],
+                 breach_flag=["1", "1"], pavement_type=["Asphalt"] * 2, threshold_name=["As per CA"] * 2)
+    rough = line_defect_10m(parent, ca, ca_only(child, "As per IRC", "r"), "roughness")
+    rut = line_defect_10m(parent, ca, ca_only(child, "As per IRC", "r"), "rutting")
+    crack = cracking_10m(crack_ca, ca_only(crack_child, config.IRC_ONLY_THRESHOLD, "cracking"))
+    m = build_intermediate_10m(rough, rut, crack)
+    assert len(m) == 2 and m["roughness_final_flag"].tolist() == [1, 1]
+    assert m["cracking_final_flag"].tolist() == [0, 0] and m["cracking_status"].isna().all()
+    assert m["total_status"].tolist() == ["Open", "Open"]

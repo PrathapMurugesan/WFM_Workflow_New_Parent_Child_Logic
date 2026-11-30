@@ -209,13 +209,15 @@ def load_silver(root, name, columns=None, keep_upcs=(), scope=None):
     missing_scopes = []
     files = find_silver_files(root, name, scope, missing=missing_scopes)
     if not files and name in config.OPTIONAL_SILVER_TABLES:
-        log.warning("No %s in any survey of the run (new-format surveys have none): read as an empty table", name)
+        log.warning("No %s in any survey of the run (config.OPTIONAL_SILVER_TABLES: the surveys have no such data): "
+                    "read as an empty table", name)
         return pd.DataFrame(columns=list(columns or EMPTY_TABLE_COLUMNS), dtype="string")
     if not files:
         raise FileNotFoundError(f"No {name}.csv / .parquet / .xlsx under {root} in "
                                 + ", ".join(describe(one) for one in missing_scopes))
     for one in missing_scopes:
-        log.warning("No %s under %s for %s (that survey has no rows of this table)", name, root, describe(one))
+        log.warning("No %s under %s for %s (that survey has no rows of this table%s)", name, root, describe(one),
+                    ", its values stay empty" if name in config.OPTIONAL_SILVER_TABLES else "")
     frames = []
     for location in files:
         df = _read(location, columns)

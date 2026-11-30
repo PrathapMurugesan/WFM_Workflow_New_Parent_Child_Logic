@@ -129,9 +129,13 @@ RUTTING_TABLES = {"parent": "master_rutting_parent", "ca": "master_rutting_as_pe
 CRACKING_TABLES = {"ca": "master_cracking_as_per_ca", "child_10m": "master_cracking_10m"}
 POTHOLE_TABLE = "master_pothole"
 RAVELLING_TABLE = "master_ravelling"
-# Silver tables a run may lack completely: new-format surveys (deliverables D1-D4) have no ravelling, so with only
-# such surveys in the run there is no master_ravelling file at all. Read as an empty table (logged), not an error.
-OPTIONAL_SILVER_TABLES = [RAVELLING_TABLE]
+# Silver tables a run may lack completely, read as an empty table (logged) instead of failing the run:
+#   master_ravelling           new-format surveys (deliverables D1-D4) have no ravelling
+#   master_cracking_as_per_ca  silver writes no cracking table when the survey has no cracking data (D4 defect report
+#   master_cracking_10m        'Cracking Lane Area (%)' empty and no NSV cracks sheet) -> the survey's cracking stays
+#                              empty in gold; roughness / rutting / pothole of that survey are still calculated
+# A survey without one of these tables in a run where other surveys have it was already only a warning.
+OPTIONAL_SILVER_TABLES = [RAVELLING_TABLE, CRACKING_TABLES["ca"], CRACKING_TABLES["child_10m"]]
 # Rows used for the CA values ('As per CA'); 10m rows with this threshold_name only are dropped ('As per IRC')
 CA_THRESHOLD_NAME = "As per CA"
 IRC_ONLY_THRESHOLD = "As per IRC"

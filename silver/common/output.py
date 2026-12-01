@@ -11,6 +11,7 @@ import time
 import pandas as pd
 
 import config
+from common.schema import has_schema
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -28,7 +29,28 @@ def _excel_ready(df):
     return x
 
 
+def _write_empty(folder, table):
+    """A table without rows: the file is still written - 0 rows, every column of output_schema.json with its type -
+    so whatever reads silver (gold) finds it. False when the table has no schema (then nothing is written)."""
+    from common.schema import column_names, empty_arrow
+    empty = empty_arrow(table)
+    if empty is None:
+        return False
+    os.makedirs(folder, exist_ok=True)
+    base = os.path.join(folder, table)
+    if config.WRITE_PARQUET:
+        import pyarrow.parquet as pq
+        pq.write_table(empty, base + '.parquet')
+    if config.WRITE_CSV:
+        pd.DataFrame(columns=column_names(table)).to_csv(base + '.csv', index=False, encoding='utf-8-sig')
+    return True
+
+
 def _write_one(df, folder, table):
+    if df is None or df.empty:
+        if not _write_empty(folder, table):
+            print(f"    {table}: no rows and no schema in output_schema.json → no file")
+        return
     os.makedirs(folder, exist_ok=True)
     base = os.path.join(folder, table)
     if config.WRITE_PARQUET:
@@ -108,6 +130,9 @@ def run_table(table, build_fn, prj, write=True, apply_finalize=True, breach_copy
     if write and not df.empty:
         write_table(df, table, prj, breach_copy=breach_copy, folder=folder)
         print(f"  written ({time.time() - t0:.0f}s)")
+    elif write and has_schema(table):            # no data (e.g. no cracking in D4): file with 0 rows, all columns
+        write_table(df, table, prj, breach_copy=breach_copy, folder=folder)
+        print("  no rows → written EMPTY (0 rows, columns from output_schema.json)")
     elif df.empty:
         print("  nothing to write")
     return df

@@ -493,6 +493,8 @@ def _rows_at_interval(prj, defect, iv):
         df = finalize(raw, f'master_{defect}_child_100m', prj)
     finally:
         config.CHILD_100M = old
+    if df is None or df.empty:      # no data of the defect (e.g. no cracking in D4): no rows → table empty, not KeyError
+        return pd.DataFrame()
     # PCI of a block = mean of its 10 m PCI values (same rule as 100 m / 1 km)
     p10 = prj.pci_lookup[10].rename('pci').reset_index()
     p10['ch'] = p10['ch'] // iv * iv

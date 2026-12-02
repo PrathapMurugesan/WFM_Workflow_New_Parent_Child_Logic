@@ -167,10 +167,16 @@ class RisView:
         POTHOLE_TABLE: "pothole_child_ca",
         CRACKING_TABLES["ca"]: "cracking_child_ca",
     }
-    # Silver column matched to udm_defect_reference.defect_id first (every status table; within the table's
-    # defect_collection and UPC); then the silver id / defect_id, then both without the _P2_C1 part
-    # (ris_view/status.py FALLBACK_KEYS / SURVEY_PART: DHMS keys its references on the silver row ids)
-    STATUS_KEY = "display_defect_id"
+    # Silver column matched to udm_defect_reference.defect_id, per status table (within the table's
+    # defect_collection and UPC; ris_view/status.py): roughness / rutting parent -> defect_id,
+    # cracking / pothole / ravelling -> the silver row id
+    STATUS_KEY = {
+        ROUGHNESS_TABLES["parent"]: "defect_id",
+        RUTTING_TABLES["parent"]: "defect_id",
+        RAVELLING_TABLE: "id",
+        POTHOLE_TABLE: "id",
+        CRACKING_TABLES["ca"]: "id",
+    }
 
     # --- ris_view_data ---
     # True = rows with an empty upc_id / survey_id / survey_source_id are dropped (logged); from .env

@@ -88,7 +88,7 @@ def survey_rows(survey, **cols):
 
 def silver_tables(upc="N/9", phase="1", cycle="1", zone="C"):
     s = {"upc": upc, "zone": zone, "phase": phase, "cycle": cycle, "source_system": "NSV", "detected_on": "2026-01-05"}
-    parent = survey_rows(s, id=["1"], parent_id=["P1"], display_defect_id=["D1"], breach_flag=["1"],
+    parent = survey_rows(s, id=["1"], parent_id=["P1"], defect_id=["P1"], display_defect_id=["D1"], breach_flag=["1"],
                          pavement_type=["Asphalt"], threshold_name=["As per CA"], metric_value=["3000"],
                          threshold_value=["2500"], pci=["55"], lane=["L1"], start_chainage=["0"], end_chainage=["40"])
     ca = survey_rows(s, id=["C1", "C2"], parent_id=["P1", "P1"], lane=["L1", "L1"], start_chainage=["0", "20"],
@@ -102,7 +102,7 @@ def silver_tables(upc="N/9", phase="1", cycle="1", zone="C"):
                            threshold_name=["As per CA"])
     point = survey_rows(s, id=["1"], display_defect_id=["PH1"], breach_flag=["1"], pavement_type=["Asphalt"])
     return {
-        "master_roughness_parent": parent, "master_rutting_parent": parent.assign(display_defect_id=[None],
+        "master_roughness_parent": parent, "master_rutting_parent": parent.assign(defect_id=[None], display_defect_id=[None],
                                                                                     breach_flag=["0"]),
         "master_roughness_as_per_ca": ca, "master_rutting_as_per_ca": ca, "master_roughness_child_10m": child,
         "master_rutting_child_10m": child, "master_cracking_as_per_ca": crack_ca,
@@ -114,7 +114,8 @@ def silver_tables(upc="N/9", phase="1", cycle="1", zone="C"):
 def references(upc="N/9"):
     return pd.DataFrame({"id": ["r1", "r2", "r3"], "defect_collection": ["roughness_parent", "pothole_child_ca",
                                                                           "cracking_child_ca"],
-                         "defect_id": ["D1", "PH1", "K-D1"], "upc": [upc] * 3, "defect_status": ["IN_PROGRESS"] * 3})
+                         "defect_id": ["P1", "1", "K1"],     # silver defect_id (roughness) / row id (pothole, cracking)
+                         "upc": [upc] * 3, "defect_status": ["IN_PROGRESS"] * 3})
 
 
 def cases(statuses, upc="N/9"):

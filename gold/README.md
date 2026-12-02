@@ -156,10 +156,14 @@ ris-kpi sync-db-ids              # copy them and save
 ### 1. Silver status (`ris_view/status.py`)
 - **Lookup:**
   1. Filter `udm_defect_reference` to the table's `defect_collection` (`RisView.STATUS_TABLES`).
-  2. Match the silver **`id`** (`RisView.STATUS_KEY`) to `udm_defect_reference.defect_id`. The matched row's `id` becomes `defect_reference_id`.
+  2. Match one silver column (`RisView.STATUS_KEY`) to `udm_defect_reference.defect_id`, within the same UPC:
+     - `master_roughness_parent`, `master_rutting_parent`: the silver **`defect_id`** (empty for a non-breaching parent, so it stays `Open`).
+     - `master_cracking_as_per_ca`, `master_pothole`, `master_ravelling`: the silver **`id`**.
+
+     Only that column is matched, as it is (no other id form). The matched row's `id` becomes `defect_reference_id`.
   3. Match `defect_reference_id` to `dlm_defect_case.defect_reference_id`, which gives `current_status`.
-- **`final_status`:** `Closed` for CLOSED / CANCELLED, else `Open`, including when there is no case.
-- **Duplicate keys** on the DB side stop the run (`ValueError`).
+- **`final_status`:** `Closed` for CLOSED / CANCELLED, else `Open`, including when there is no case or no reference.
+- **Several references for one `defect_id`:** the first is used (logged). Duplicate `defect_reference_id`s in `dlm_defect_case` stop the run (`ValueError`).
 
 ### 2. `intermediate_10m_data` (`ris_view/intermediate_10m.py`)
 - **Grain:** one row per survey + lane + 10 m segment.

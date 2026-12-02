@@ -63,7 +63,9 @@ def test_run_updates_the_changed_survey(world):
     pothole = out(world, "master_pothole")
     assert pothole[["defect_reference_id", "current_status", "final_status"]].values.tolist() == [
         ["r2", "CLOSED", "Closed"]]
-    view = out(world, "ris_view_data").set_index(["defect_type", "status"])
+    assert out(world, "master_roughness_parent")["defect_reference_id"].tolist() == ["r1"]    # on silver defect_id
+    assert out(world, "master_rutting_parent")["defect_reference_id"].isna().all()           # empty defect_id
+    view =out(world, "ris_view_data").set_index(["defect_type", "status"])
     assert view.loc[("Pothole", "close"), "total_defects_ca"] == "1"
     assert view.loc[("Pothole", "open"), "total_defects_ca"] == "0"
     assert view.loc[("Roughness", "open"), "affected_length_ca_m"] == "20.0"    # parent + first CA row breached

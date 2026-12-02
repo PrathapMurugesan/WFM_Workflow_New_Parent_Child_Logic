@@ -98,8 +98,15 @@ STATUS_TABLES = {
     POTHOLE_TABLE: "pothole_child_ca",
     CRACKING_TABLES["ca"]: "cracking_child_ca",
 }
-# Silver column matched to udm_defect_reference.defect_id (ris_kpi RisView.STATUS_KEY)
-STATUS_KEY = "display_defect_id"
+# Silver column matched to udm_defect_reference.defect_id, per status table (ris_kpi RisView.STATUS_KEY):
+# roughness / rutting parent -> defect_id, cracking / pothole / ravelling -> the silver row id
+STATUS_KEY = {
+    ROUGHNESS_TABLES["parent"]: "defect_id",
+    RUTTING_TABLES["parent"]: "defect_id",
+    RAVELLING_TABLE: "id",
+    POTHOLE_TABLE: "id",
+    CRACKING_TABLES["ca"]: "id",
+}
 # Silver tables read only for intermediate_10m_data
 INTERMEDIATE_SILVER_TABLES = [ROUGHNESS_TABLES["ca"], ROUGHNESS_TABLES["child_10m"], RUTTING_TABLES["ca"],
                               RUTTING_TABLES["child_10m"], CRACKING_TABLES["child_10m"]]

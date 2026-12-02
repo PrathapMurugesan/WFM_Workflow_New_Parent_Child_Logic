@@ -47,7 +47,7 @@ def run(mode=UPDATE, surveys=None, run_time=None):
         if mode == INSERT:
             out = insert_surveys(base, add_open_status(silver, table), SILVER_SURVEY, table)
         else:
-            fresh = add_status(silver, defect_collection, udm_defect_reference, cases, silver_key=cfg.STATUS_KEY)
+            fresh = add_status(silver, defect_collection, udm_defect_reference, cases, silver_key=cfg.STATUS_KEY[table])
             out = fresh if base is None else update_silver_status(base, fresh, table)
         save_run(out, cfg.SILVER_STATUS_ROOT, table, run_date)
         outputs[table] = out

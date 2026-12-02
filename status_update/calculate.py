@@ -54,7 +54,7 @@ def db_tables_needed(survey_id_fallback):
 def silver_with_status(silver, udm_defect_reference, dlm_defect_case):
     """{status table: silver rows + defect_reference_id / current_status / final_status}."""
     cases = case_status(dlm_defect_case)
-    return {table: add_status(silver[table], collection, udm_defect_reference, cases, silver_key=config.STATUS_KEY)
+    return {table: add_status(silver[table], collection, udm_defect_reference, cases, silver_key=config.STATUS_KEY[table])
             for table, collection in config.STATUS_TABLES.items()}
 
 

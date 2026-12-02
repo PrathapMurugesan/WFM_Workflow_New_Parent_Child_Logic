@@ -22,7 +22,7 @@ log = logging.getLogger(__name__)
 # Columns the pipelines read from each table; a source without them fails before any work is done
 REQUIRED_COLUMNS = {
     "dlm_defect_case": ["defect_reference_id", "current_status", "defect_type", "record_level"],
-    "udm_defect_reference": ["id", "defect_collection", "defect_id"],
+    "udm_defect_reference": ["id", "defect_collection", "defect_id"],     # + upc when exported (status within the UPC)
     "master_upc_project": ["id", "upc", "length_km", "lane_length_km"],
     "master_survey_system": ["id", "system_code"],
     "survey_data_map": ["survey_schedule_id", "upc", "phase", "cycle"],

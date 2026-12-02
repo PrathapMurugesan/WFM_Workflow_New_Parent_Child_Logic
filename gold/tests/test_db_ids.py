@@ -143,6 +143,21 @@ def test_add_db_ids_uses_fallback_flag():
     assert view["survey_id"].tolist() == ["b2"]
 
 
+def test_survey_id_override_wins_and_adds_surveys_missing_from_the_db_copy(monkeypatch):
+    # the WFM trigger's survey: N/B (lookup would give b2) -> override; N/NEW is not in survey_data_map at all
+    monkeypatch.setenv("SURVEY_ID_OVERRIDE", "N_B|1.0|1=live-b ; N/NEW|2|1=live-new; broken")
+    assert lookup(True) == {"N/E": "e1", "N/A": "a1", "N/B": "live-b", "N/NEW": "live-new"}
+    db = dict(DB, survey_data_map=MULTI_MAP, wfm_survey_schedule=WFM,
+              master_upc_project=pd.DataFrame({"id": ["u"], "upc": ["N/NEW"], "length_km": ["1"], "lane_length_km": ["4"]}))
+    rows = pd.DataFrame({"upc": ["N_NEW"], "phase": ["2"], "cycle": ["1.0"], "source_system": ["NSV"],
+                         "defect_detected_on": ["2026-01-05"]})
+    assert trends_ids.add_db_ids(rows, db, True)["survey_id"].tolist() == ["live-new"]
+    view = view_ids.add_db_ids(view_rows(("N/NEW", "Pothole", None)).assign(phase="2", cycle="1"), db, True)
+    assert view["survey_id"].tolist() == ["live-new"]
+    monkeypatch.delenv("SURVEY_ID_OVERRIDE")
+    assert lookup(True) == {"N/E": "e1", "N/A": "a1", "N/B": "b2"}         # unset: the lookup as before
+
+
 def test_wfm_table_loaded_only_with_fallback():
     assert "wfm_survey_schedule" in view_ids.id_db_tables(True) and "wfm_survey_schedule" in trends_ids.id_db_tables(True)
     assert "wfm_survey_schedule" not in view_ids.id_db_tables(False) + trends_ids.id_db_tables(False)

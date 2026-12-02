@@ -60,7 +60,8 @@ FAKE_RUN = textwrap.dedent("""
     (run / "pipeline.log").write_text(text)
     rec = Path(os.environ["FAKE_RUN_RECORD"])
     calls = json.loads(rec.read_text()) if rec.exists() else []
-    calls.append({"argv": sys.argv[1:], "raw": os.environ.get("RAW_S3_ROOT")})
+    calls.append({"argv": sys.argv[1:], "raw": os.environ.get("RAW_S3_ROOT"),
+                  "survey_id": os.environ.get("SURVEY_ID_OVERRIDE")})
     rec.write_text(json.dumps(calls))
     sys.exit(code)
 """)
@@ -130,6 +131,7 @@ def test_trigger_runs_new_survey_once(env):
                                 "--upc", UPC]
     assert calls[0]["raw"].rstrip("/") == str(env["stage"]).replace("\\", "/").rstrip("/") or \
         calls[0]["raw"].rstrip("/") == str(env["stage"]).rstrip("/")
+    assert {c["survey_id"] for c in calls} == {f"{UPC}|1|2={SID}"}     # gold takes the trigger's survey id
     s = env["state"]()[SID]
     assert s["status"] == "ok" and s["upc"] == UPC and s["run_log"]
     assert t.main([]) == 0                       # processed: not again

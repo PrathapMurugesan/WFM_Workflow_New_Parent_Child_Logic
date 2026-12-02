@@ -171,7 +171,10 @@ def run_survey(cfg, d, o):
     Returns (exit code, [log folders], reason it stopped or None, [warnings that were passed])."""
     go_on = {x.strip() for x in cfg.get("WFM_CONTINUE_ON_WARNING").split(",") if x.strip()}
     log_dir = cfg.s.path("LOG_DIR", "logs")
-    env = {**os.environ, "RAW_S3_ROOT": cfg.stage_root(), "PYTHONIOENCODING": "utf-8"}
+    # SURVEY_ID_OVERRIDE: gold takes this survey's id from here (the live wfm_survey_schedule row the trigger read)
+    # instead of looking it up in the DIC_Staging copy, which can be older than the survey (gold common/db_ids.py)
+    env = {**os.environ, "RAW_S3_ROOT": cfg.stage_root(), "PYTHONIOENCODING": "utf-8",
+           "SURVEY_ID_OVERRIDE": f"{d['upc']}|{d['phase']}|{d['cycle']}={d['survey_id']}"}
     folders, warnings = [], []
     for stage in stages_to_run(cfg, o):
         cmd = [sys.executable, str(RUN_PY), "--scheduled", "--only", stage, "--zone", d["zone"], "--phase", d["phase"],

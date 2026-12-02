@@ -86,7 +86,49 @@ def fill_survey_id_placeholders(df, enabled):
     return df
 
 
+def survey_id_overrides(text=None):
+    """SURVEY_ID_OVERRIDE (env, set by the WFM trigger for its survey): 'upc|phase|cycle=id' (several: ';') ->
+    DataFrame _upc / _phase / _cycle / survey_id. Empty / unset -> empty DataFrame."""
+    import os
+    text = os.environ.get("SURVEY_ID_OVERRIDE", "") if text is None else text
+    rows = []
+    for part in (p.strip() for p in str(text).split(";")):
+        key, _, sid = part.partition("=")
+        bits = [b.strip() for b in key.split("|")]
+        if len(bits) != 3 or not all(bits) or not sid.strip():
+            if part:
+                log.warning("SURVEY_ID_OVERRIDE: '%s' ignored (expected upc|phase|cycle=id)", part)
+            continue
+        rows.append({"_upc": bits[0], "_phase": bits[1], "_cycle": bits[2], "survey_id": sid.strip()})
+    df = pd.DataFrame(rows, columns=SURVEY_ID_KEYS + ["survey_id"])
+    if df.empty:
+        return df
+    df["_upc"] = upc_slash(df["_upc"].astype("string"))
+    df["_phase"], df["_cycle"] = key_text(df["_phase"]), key_text(df["_cycle"])
+    df["survey_id"] = df["survey_id"].astype("string")
+    return df.drop_duplicates(SURVEY_ID_KEYS, keep="last").reset_index(drop=True)
+
+
+def _apply_overrides(lookup):
+    """The SURVEY_ID_OVERRIDE ids replace the lookup's id of the same upc + phase + cycle (or are added)."""
+    over = survey_id_overrides()
+    if over.empty:
+        return lookup
+    report = over.merge(lookup, on=SURVEY_ID_KEYS, how="left", suffixes=("", "_lookup"))
+    for r in report.to_dict("records"):
+        before = r["survey_id_lookup"] if isinstance(r["survey_id_lookup"], str) else "none (survey not in the DB copy)"
+        log.info("survey_id for %s phase %s cycle %s: %s from SURVEY_ID_OVERRIDE (lookup: %s)",
+                 r["_upc"], r["_phase"], r["_cycle"], r["survey_id"], before)
+    keep = lookup.merge(over[SURVEY_ID_KEYS], on=SURVEY_ID_KEYS, how="left", indicator=True)["_merge"] == "left_only"
+    return pd.concat([lookup[keep.to_numpy()], over], ignore_index=True)
+
+
 def survey_id_lookup(survey_data_map, wfm_survey_schedule=None, fallback=False):
+    """_upc / _phase / _cycle -> survey_id; SURVEY_ID_OVERRIDE (env) first, then survey_data_map below."""
+    return _apply_overrides(_survey_map_lookup(survey_data_map, wfm_survey_schedule, fallback))
+
+
+def _survey_map_lookup(survey_data_map, wfm_survey_schedule=None, fallback=False):
     """_upc / _phase / _cycle -> survey_id (survey_data_map.survey_schedule_id); survey_date is not used.
 
     One survey_schedule_id for the upc + phase + cycle (repeated rows count once) -> that id.

@@ -29,7 +29,7 @@ zone / phase / cycle / UPC                                             (unzipped
    the survey is active and not deleted, **and** each report of `WFM_REQUIRED_REPORTS` (default D1–D4) has
    `wfm_report.current_status = 'REPORT_APPROVED'` (newest row per type; `REPORT_VALIDATED` or a filled
    `approved_at` alone do not count). Otherwise the files may be incomplete or still change, so the survey waits
-   (logged as `skip … not_ready - D3: REPORT_SUBMITTED (needs REPORT_APPROVED)`). The newest
+   (logged as `skip … not_ready - D3: REPORT_SUBMITTED (needs REPORT_APPROVED)`; a final-approved survey with no `wfm_report` row at all is only counted, as `no_reports`). The newest
    `vendor_submission_validation` row is shown on the run line (`WFM_VALIDATION=warn`), or required to be
    `PASSED` (`WFM_VALIDATION=passed`). Zone = `master_zone.zone_code` of `nsv_zone_id` (else of the project's
    `upc_project_zone`), phase = `survey_phase`, cycle = `survey_cycle`, UPC = `upc`.

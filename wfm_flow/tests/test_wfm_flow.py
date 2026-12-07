@@ -246,6 +246,16 @@ def test_trigger_waits_for_the_reports_and_logs_why(env, capsys):
     assert len(env["calls"]()) == 6 and "validation FAILED (3 errors)" in capsys.readouterr().out
 
 
+def test_final_approved_without_any_report_is_counted_quietly(env, capsys):
+    env["items"][0] = schedule(reports={})
+    assert env["trigger"].main([]) == 0
+    assert env["calls"]() == []
+    out = capsys.readouterr().out
+    assert "'no_reports': 1" in out and "skip " not in out
+    assert env["trigger"].main(["--dry-run"]) == 0
+    assert "no_reports - D1: no report" in capsys.readouterr().out
+
+
 def test_upload_found_in_a_year_folder(env):
     """Not in WFM_REPORTS_S3_ROOT (<tmp>/uploads) -> <tmp>/2026/uploads/<id>/ is used; newest year first."""
     import shutil

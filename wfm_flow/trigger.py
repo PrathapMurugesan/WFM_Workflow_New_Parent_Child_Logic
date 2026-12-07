@@ -203,6 +203,9 @@ def pick(item, state, cfg, o):
     ok, why = metadata.eligibility(sched, reports, cfg.final_statuses, cfg.required_reports, item.get("validation"),
                                    cfg.validation_mode)
     if not ok and not o.force:
+        if why and all(str(r).endswith(": no report") for r in why):
+            # final approved, but not one wfm_report row (older surveys, before the reports were kept in WFM)
+            return "no_reports", "; ".join(why)
         return "not_ready", "; ".join(why)
     last = state.get(sid)
     fp = metadata.fingerprint(sched, reports)
@@ -269,9 +272,11 @@ def main(args=None):
         action, info = pick(item, state, cfg, o)
         if action != "run":
             counts[action] = counts.get(action, 0) + 1
-            # not_ready because of the survey status: not logged (hundreds); final approved but a report / the
-            # validation not ready yet: logged, so it is visible why an approved survey waits
-            if action != "not_ready" or o.survey or o.dry_run or not str(info).startswith("status '"):
+            # not_ready because of the survey status, and no_reports (final approved, no wfm_report row at all):
+            # counted, not logged (hundreds); final approved but a report / the validation not ready yet: logged,
+            # so it is visible why an approved survey waits
+            quiet = action == "no_reports" or (action == "not_ready" and str(info).startswith("status '"))
+            if not quiet or o.survey or o.dry_run:
                 log(f"  skip {sid}: {action} - {info}")
             continue
         d = info

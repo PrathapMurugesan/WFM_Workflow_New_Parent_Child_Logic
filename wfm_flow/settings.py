@@ -34,6 +34,12 @@ DEFAULTS = {
     "WFM_DB_SCHEMA": "",
     # a survey is processed when wfm_survey_schedule.current_status is one of these (comma separated)
     "WFM_FINAL_STATUSES": "Survey Final Approved",
+    # ... AND these wfm_report types must each have current_status REPORT_APPROVED (newest row per type; comma
+    # separated; empty = the survey status alone decides)
+    "WFM_REQUIRED_REPORTS": "D1,D2,D3,D4",
+    # newest vendor_submission_validation row of the survey: off = not read | warn = shown on the run line, the
+    # survey runs whatever it says | passed = the survey runs only when it is PASSED
+    "WFM_VALIDATION": "warn",
     # only schedules of this source_system (empty = all)
     "WFM_SOURCE_SYSTEM": "NSV",
     # a failed survey (copy error, crash) is retried on the next runs up to this many times
@@ -73,6 +79,17 @@ class WfmSettings:
     @property
     def final_statuses(self):
         return [x.strip() for x in self.get("WFM_FINAL_STATUSES").split(",") if x.strip()]
+
+    @property
+    def required_reports(self):
+        return [x.strip().upper() for x in self.get("WFM_REQUIRED_REPORTS").split(",") if x.strip()]
+
+    @property
+    def validation_mode(self):
+        mode = self.get("WFM_VALIDATION").lower() or "off"
+        if mode not in ("off", "warn", "passed"):
+            raise RuntimeError(f"WFM_VALIDATION={mode!r}: use off, warn or passed")
+        return mode
 
     @property
     def work_dir(self) -> Path:

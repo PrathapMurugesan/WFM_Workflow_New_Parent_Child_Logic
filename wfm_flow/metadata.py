@@ -11,8 +11,14 @@ Values the pipeline needs (survey_details):
     zone   nsv_zone_id -> master_zone.zone_code        (no nsv_zone_id: upc_project_zone.project_id -> nsv_zone_id)
     phase  wfm_survey_schedule.survey_phase            -> '1'
     cycle  wfm_survey_schedule.survey_cycle            -> '2'
-Ready (eligibility): current_status is one of WFM_FINAL_STATUSES (default 'Survey Final Approved'), active, not
-deleted. The extra report / lock checks below are off (the status alone decides), as in the WLM-module trigger.
+Ready (eligibility) - both must hold, else the survey is not fetched (files may be incomplete or still change):
+    1. wfm_survey_schedule.current_status is one of WFM_FINAL_STATUSES (default 'Survey Final Approved', terminal),
+       active, not deleted
+    2. every report of WFM_REQUIRED_REPORTS (default D1,D2,D3,D4) has a wfm_report row (the newest per type) with
+       current_status = 'REPORT_APPROVED' - only that status counts (not REPORT_VALIDATED, not approved_at alone)
+    3. WFM_VALIDATION=passed: the newest vendor_submission_validation row (created_at desc) must be PASSED
+       (warn, the default: only shown on the run line; off: not read)
+The lock checks below are off.
 Connection: the repository .env (DB_HOST, DB_PORT, DB_USER, DB_PASSWORD / DB_SECRET_NAME), database WFM_DB_NAME.
 """
 import json
@@ -25,6 +31,7 @@ from uuid import UUID
 from .settings import WfmSettings
 
 SCHEDULE_TABLE, REPORT_TABLE = "wfm_survey_schedule", "wfm_report"
+VALIDATION_TABLE = "vendor_submission_validation"
 
 # names behind the schedule's ids
 LOOKUPS = {
@@ -35,11 +42,8 @@ LOOKUPS = {
     "project_zone": ("upc_project_zone", "project_id", ("nsv_zone_id",)),
 }
 
-# extra checks, all OFF (the status alone decides); switch on if needed
-CHECK_REPORTS = False                                   # True = D1..D4 wfm_report rows must also be approved
-REQUIRED_REPORTS = ["D1", "D2", "D3", "D4"]
-APPROVED_STATUSES = {"APPROVED", "REPORT_APPROVED"}     # wfm_report.current_status meaning approved ...
-APPROVED_IF_APPROVED_AT = True                          # ... or approved_at is filled
+APPROVED_STATUSES = {"REPORT_APPROVED"}                 # the only wfm_report.current_status meaning ready
+# lock checks, OFF; switch on if needed
 CHECK_SCHEDULE_LOCK = False                             # True = wfm_survey_schedule.is_locked must be false
 CHECK_REPORT_LOCK = False                               # True = wfm_report.is_locked must be false
 
@@ -147,7 +151,41 @@ def list_surveys(cfg: WfmSettings, survey_id=None):
             cur.execute(q)
             for r in _rows(cur):
                 reports.setdefault(str(r[link]), []).append(r)
-    return [{"schedule": s, "reports": reports.get(str(s["id"]), [])} for s in schedules]
+        validation = latest_validation(cur, cfg, survey_id)
+    return [{"schedule": s, "reports": reports.get(str(s["id"]), []), "validation": validation.get(str(s["id"]))}
+            for s in schedules]
+
+
+def latest_validation(cur, cfg, survey_id=None):
+    """{survey id: newest vendor_submission_validation row (created_at desc)}; {} when WFM_VALIDATION=off or the
+    table is missing (a newer run adds a row, older rows are history)."""
+    from psycopg2 import sql
+    if cfg.validation_mode == "off":
+        return {}
+    v_schema, v_cols = find_table(cur, VALIDATION_TABLE, cfg.wfm_schema)
+    if not v_schema or "survey_schedule_id" not in v_cols:
+        return {}
+    cols = [c for c in ("survey_schedule_id", "status", "error_count", "created_at", "finished_at", "report_key")
+            if c in v_cols]
+    order = "created_at" if "created_at" in v_cols else "finished_at" if "finished_at" in v_cols else None
+    q = sql.SQL("SELECT DISTINCT ON (survey_schedule_id) {} FROM {}.{} WHERE survey_schedule_id IS NOT NULL").format(
+        sql.SQL(", ").join(map(sql.Identifier, cols)), sql.Identifier(v_schema), sql.Identifier(VALIDATION_TABLE))
+    if survey_id:
+        q += sql.SQL(" AND survey_schedule_id::text = {}").format(sql.Literal(survey_id))
+    q += sql.SQL(" ORDER BY survey_schedule_id") + (
+        sql.SQL(", {} DESC NULLS LAST").format(sql.Identifier(order)) if order else sql.SQL(""))
+    cur.execute(q)
+    return {str(r["survey_schedule_id"]): r for r in _rows(cur)}
+
+
+def validation_text(row):
+    """'PASSED (0 errors, 2026-12-01 10:00)' / 'no validation run'."""
+    if not row:
+        return "no validation run"
+    errors = row.get("error_count")
+    when = str(row.get("created_at") or row.get("finished_at") or "")[:16].replace("T", " ")
+    extra = ", ".join(x for x in (f"{errors} errors" if errors is not None else "", when) if x)
+    return f"{row.get('status')}" + (f" ({extra})" if extra else "")
 
 
 # =============================================================================
@@ -162,12 +200,12 @@ def _true(v):
 
 
 def report_approved(row):
-    status = str(row.get("current_status") or "").strip().upper()
-    return status in APPROVED_STATUSES or (APPROVED_IF_APPROVED_AT and bool(row.get("approved_at")))
+    return str(row.get("current_status") or "").strip().upper() in APPROVED_STATUSES
 
 
-def eligibility(schedule, reports, final_statuses):
-    """(ok, [reasons it is not]) for one survey."""
+def eligibility(schedule, reports, final_statuses, required_reports=(), validation=None, validation_mode="off"):
+    """(ok, [reasons it is not]) for one survey: final status, each required report REPORT_APPROVED (newest row
+    per type), and with validation_mode 'passed' the newest validation run PASSED."""
     why = []
     if not schedule:
         return False, ["no wfm_survey_schedule row"]
@@ -184,14 +222,16 @@ def eligibility(schedule, reports, final_statuses):
         t = str(r.get("report_type") or "").upper()
         if t not in by_type or str(r.get("updated_at") or "") > str(by_type[t].get("updated_at") or ""):
             by_type[t] = r
-    for t in (REQUIRED_REPORTS if CHECK_REPORTS else []):
-        r = by_type.get(t)
+    for t in required_reports:
+        r = by_type.get(str(t).upper())
         if r is None:
             why.append(f"{t}: no report")
         elif not report_approved(r):
-            why.append(f"{t}: not approved ({r.get('current_status')})")
+            why.append(f"{t}: {r.get('current_status')} (needs REPORT_APPROVED)")
         elif CHECK_REPORT_LOCK and _true(r.get("is_locked")):
             why.append(f"{t}: report is locked")
+    if validation_mode == "passed" and str((validation or {}).get("status") or "").upper() != "PASSED":
+        why.append(f"validation: {validation_text(validation)} (needs PASSED)")
     return not why, why
 
 
@@ -247,7 +287,9 @@ def main(args):
     for r in sorted(item["reports"], key=lambda r: str(r.get("report_type"))):
         print(f"  {r.get('report_type')}  {r.get('current_status')}  locked={r.get('is_locked')}  "
               f"approved_at={r.get('approved_at')}")
-    ok, why = eligibility(item["schedule"], item["reports"], cfg.final_statuses)
+    print(f"\n{VALIDATION_TABLE} (newest): {validation_text(item.get('validation'))}")
+    ok, why = eligibility(item["schedule"], item["reports"], cfg.final_statuses, cfg.required_reports,
+                          item.get("validation"), cfg.validation_mode)
     print(f"\npipeline values: {survey_details(item['schedule'])}")
     print("ready to process: " + ("YES" if ok else "NO - " + "; ".join(why)))
     return 0

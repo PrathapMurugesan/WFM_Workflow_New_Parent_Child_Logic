@@ -26,7 +26,12 @@ zone / phase / cycle / UPC                                             (unzipped
 ## What happens to one survey
 
 1. **Ready?** `wfm_survey_schedule.current_status` is one of `WFM_FINAL_STATUSES` (default `Survey Final Approved`),
-   the survey is active and not deleted. Zone = `master_zone.zone_code` of `nsv_zone_id` (else of the project's
+   the survey is active and not deleted, **and** each report of `WFM_REQUIRED_REPORTS` (default D1–D4) has
+   `wfm_report.current_status = 'REPORT_APPROVED'` (newest row per type; `REPORT_VALIDATED` or a filled
+   `approved_at` alone do not count). Otherwise the files may be incomplete or still change, so the survey waits
+   (logged as `skip … not_ready - D3: REPORT_SUBMITTED (needs REPORT_APPROVED)`). The newest
+   `vendor_submission_validation` row is shown on the run line (`WFM_VALIDATION=warn`), or required to be
+   `PASSED` (`WFM_VALIDATION=passed`). Zone = `master_zone.zone_code` of `nsv_zone_id` (else of the project's
    `upc_project_zone`), phase = `survey_phase`, cycle = `survey_cycle`, UPC = `upc`.
 2. **Processed log** (one entry per survey id):
 
@@ -121,6 +126,8 @@ anywhere takes the default. A key set but empty stays empty (`WFM_STATE_S3=` →
 | `WFM_STATE_S3` | `s3://dhms-new-stgae/DHMS/NSV/Pipeline/wfm_state` | processed log mirror |
 | `WFM_DB_NAME`, `WFM_DB_SCHEMA` | `DB_NAME`, `DB_SCHEMA` | where `wfm_survey_schedule` / `wfm_report` are |
 | `WFM_FINAL_STATUSES` | `Survey Final Approved` | ready statuses (comma separated) |
+| `WFM_REQUIRED_REPORTS` | `D1,D2,D3,D4` | report types that must be `REPORT_APPROVED` (empty = status alone) |
+| `WFM_VALIDATION` | `warn` | newest validation run: `off`, `warn` (shown), `passed` (required) |
 | `WFM_SOURCE_SYSTEM` | `NSV` | only schedules of this `source_system` |
 | `WFM_MAX_ATTEMPTS` | `3` | retries of a failed survey |
 | `WFM_CONTINUE_ON_WARNING` | `bronze,silver,images` | stages whose warning is recorded and passed; empty = stop at every warning |

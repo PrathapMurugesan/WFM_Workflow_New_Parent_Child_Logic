@@ -200,7 +200,8 @@ def pick(item, state, cfg, o):
     """(action, details or reason): action = run / skip-<why>."""
     sched, reports = item["schedule"], item["reports"]
     sid = str(sched.get("id"))
-    ok, why = metadata.eligibility(sched, reports, cfg.final_statuses)
+    ok, why = metadata.eligibility(sched, reports, cfg.final_statuses, cfg.required_reports, item.get("validation"),
+                                   cfg.validation_mode)
     if not ok and not o.force:
         return "not_ready", "; ".join(why)
     last = state.get(sid)
@@ -268,7 +269,9 @@ def main(args=None):
         action, info = pick(item, state, cfg, o)
         if action != "run":
             counts[action] = counts.get(action, 0) + 1
-            if action != "not_ready" or o.survey or o.dry_run:
+            # not_ready because of the survey status: not logged (hundreds); final approved but a report / the
+            # validation not ready yet: logged, so it is visible why an approved survey waits
+            if action != "not_ready" or o.survey or o.dry_run or not str(info).startswith("status '"):
                 log(f"  skip {sid}: {action} - {info}")
             continue
         d = info
@@ -289,7 +292,9 @@ def main(args=None):
             "retry" if last.get("status") in ("failed", "stopped", "running") else "new"
         log(f"  {reason.upper():7} {sid}  UPC {d['upc']}  zone {d['zone']}  phase {d['phase']}  cycle {d['cycle']}  "
             f"upload {upload['files']} file(s) {upload['deliverables']}"
-            + ("" if upload["location"].startswith(roots[0].rstrip("/") + "/") else f" from {upload['location']}"))
+            + ("" if upload["location"].startswith(roots[0].rstrip("/") + "/") else f" from {upload['location']}")
+            + (f"  validation {metadata.validation_text(item.get('validation'))}"
+               if cfg.validation_mode != "off" else ""))
         if o.dry_run:
             counts["would_run"] = counts.get("would_run", 0) + 1
             continue

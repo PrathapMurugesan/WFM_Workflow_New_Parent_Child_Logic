@@ -20,10 +20,12 @@ STAGES = ["bronze", "silver", "images", "gold", "push_silver", "push_gold"]
 UPC = "N/04018/05002/AP"
 
 
-def schedule(sid=SID, status="Survey Final Approved", updated="2026-11-20T10:00:00"):
+def schedule(sid=SID, status="Survey Final Approved", updated="2026-11-20T10:00:00", reports=None, validation=None):
+    reports = {t: "REPORT_APPROVED" for t in ("D1", "D2", "D3", "D4")} if reports is None else reports
     return {"schedule": {"id": sid, "upc": UPC, "_zone_code": "D", "survey_phase": 1, "survey_cycle": "Cycle 2",
                          "current_status": status, "updated_at": updated, "project_name": "test"},
-            "reports": [{"report_type": "D1", "current_status": "REPORT_APPROVED", "updated_at": updated}]}
+            "reports": [{"report_type": t, "current_status": s, "updated_at": updated} for t, s in reports.items()],
+            "validation": validation}
 
 
 def make_upload(base: Path, sid=SID):
@@ -201,6 +203,47 @@ def test_details_from_schedule():
     assert ok and not why
     ok, why = eligibility({"current_status": "Draft", "deleted_at": "x"}, [], ["Survey Final Approved"])
     assert not ok and len(why) == 2
+
+
+def test_reports_must_all_be_report_approved():
+    from wfm_flow.metadata import eligibility
+    final, d14 = ["Survey Final Approved"], ["D1", "D2", "D3", "D4"]
+    item = schedule()
+    assert eligibility(item["schedule"], item["reports"], final, d14) == (True, [])
+    item = schedule(reports={"D1": "REPORT_APPROVED", "D2": "REPORT_VALIDATED", "D4": "REPORT_APPROVED"})
+    ok, why = eligibility(item["schedule"], item["reports"], final, d14)
+    assert not ok and why == ["D2: REPORT_VALIDATED (needs REPORT_APPROVED)", "D3: no report"]
+    # approved_at alone is not enough; the newest row of a type decides
+    rows = [{"report_type": t, "current_status": "REPORT_APPROVED", "updated_at": "2026-11-20"} for t in d14]
+    rows += [{"report_type": "D1", "current_status": "REPORT_SUBMITTED", "approved_at": "2026-11-21",
+              "updated_at": "2026-11-22"}]
+    ok, why = eligibility(item["schedule"], rows, final, d14)
+    assert not ok and why == ["D1: REPORT_SUBMITTED (needs REPORT_APPROVED)"]
+    assert eligibility(item["schedule"], [], final, []) == (True, [])        # WFM_REQUIRED_REPORTS= : status only
+
+
+def test_validation_modes():
+    from wfm_flow.metadata import eligibility, validation_text
+    item, final = schedule(), ["Survey Final Approved"]
+    failed = {"status": "FAILED", "error_count": 12, "created_at": "2026-12-01T10:00:00"}
+    assert validation_text(failed) == "FAILED (12 errors, 2026-12-01 10:00)"
+    assert validation_text(None) == "no validation run" and validation_text({"status": "PASSED"}) == "PASSED"
+    assert eligibility(item["schedule"], item["reports"], final, [], failed, "warn")[0]
+    ok, why = eligibility(item["schedule"], item["reports"], final, [], failed, "passed")
+    assert not ok and why == ["validation: FAILED (12 errors, 2026-12-01 10:00) (needs PASSED)"]
+    assert not eligibility(item["schedule"], item["reports"], final, [], None, "passed")[0]
+    assert eligibility(item["schedule"], item["reports"], final, [], {"status": "passed"}, "passed")[0]
+
+
+def test_trigger_waits_for_the_reports_and_logs_why(env, capsys):
+    env["items"][0] = schedule(reports={"D1": "REPORT_APPROVED", "D2": "REPORT_APPROVED", "D3": "REPORT_SUBMITTED"})
+    assert env["trigger"].main([]) == 0
+    assert env["calls"]() == []
+    out = capsys.readouterr().out
+    assert "D3: REPORT_SUBMITTED (needs REPORT_APPROVED)" in out and "D4: no report" in out
+    env["items"][0] = schedule(validation={"status": "FAILED", "error_count": 3})       # default warn: runs
+    assert env["trigger"].main([]) == 0
+    assert len(env["calls"]()) == 6 and "validation FAILED (3 errors)" in capsys.readouterr().out
 
 
 def test_upload_found_in_a_year_folder(env):

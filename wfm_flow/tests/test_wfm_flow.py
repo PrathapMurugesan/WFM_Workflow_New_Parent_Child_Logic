@@ -410,3 +410,28 @@ def test_stale_passed_verdict_waits_only_in_passed_mode(env, monkeypatch, capsys
     monkeypatch.setenv("WFM_VALIDATION", "not_failed")
     assert env["trigger"].main([]) == 0
     assert len(env["calls"]()) == 6 and "validation verdict stale (D2 COMPARISON v1 validated, v2 current)" in         capsys.readouterr().out
+
+
+def test_staleness_matches_real_wfm_slot_names():
+    """00e09266: wfm_report_version.slot_key is the file name, file_versions has the slot key."""
+    from wfm_flow.metadata import combine_validation, validation_staleness
+
+    def f(rep, name, v):
+        return {"report_id": rep, "slot_key": name, "file_name": name, "version_no": v}
+    files = [f("r1", "1796237162525_LRMS_DataTemplate.xlsx", 2), f("r1", "1796237162525_RIS_DataTemplate.xlsx", 2),
+             f("r1", "1796236185675_NSV_Report.pdf", 1), f("r4", "1796236516464-Crack_Images_-_DHMS.zip", 1),
+             f("r4", "1796237142066-Defect_Report_DHMS.xlsx", 2),
+             f("r3", "1796236502486-GIS_Shape_Files_-_As_per_CA.zip", 1)]
+    entries = [{"slot_key": "LRMS_DATA_TEMPLATE", "report_id": "r1", "group_code": "D1", "version_no": 2},
+               {"slot_key": "RIS_DATA_TEMPLATE", "report_id": "r1", "group_code": "D1", "version_no": 2},
+               {"slot_key": "CRACK_IMAGES_DHMS", "report_id": "r4", "group_code": "D4", "version_no": 1},
+               {"slot_key": "DEFECT_REPORT_DHMS", "report_id": "r4", "group_code": "D4", "version_no": 1},
+               {"slot_key": "GIS_SHAPE_FILES", "report_id": "r3", "group_code": "D3", "version_no": 1},
+               {"slot_key": "COMPARISON_MULTIPLE_PAVEMENT", "report_id": "r2", "group_code": "D2", "version_no": 1}]
+
+    def verdict():
+        return combine_validation([{"status": "PASSED", "created_at": "2026-12-02", "file_versions": json.dumps(entries)}])
+    assert validation_staleness(verdict(), files) == \
+        "stale (D4 DEFECT_REPORT_DHMS v1 validated, v2 current) (5 of 6 validated slots compared)"
+    entries[3]["version_no"] = 2
+    assert validation_staleness(verdict(), files) == "current (5 of 6 validated slots compared)"

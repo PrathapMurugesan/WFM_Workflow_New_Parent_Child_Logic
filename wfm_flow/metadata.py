@@ -241,8 +241,8 @@ def current_files(cfg: WfmSettings, survey_id):
         if not v_schema or not r_schema or "report_id" not in v_cols or "file_storage_path" not in v_cols:
             return None
         cols = [sql.SQL("r.report_type")] + [sql.SQL("v.{}").format(sql.Identifier(c)) for c in
-                ("id", "report_id", "slot_key", "slot_path", "file_name", "file_storage_path", "version_no",
-                 "file_checksum", "upload_kind")
+                ("id", "report_id", "slot_key", "slot_path", "slot_label", "file_name", "file_storage_path",
+                 "version_no", "file_checksum", "upload_kind")
                 if c in v_cols]
         where = [sql.SQL("r.survey_schedule_id::text = {}").format(sql.Literal(str(survey_id)))]
         if "is_latest" in v_cols:
@@ -259,19 +259,38 @@ def current_files(cfg: WfmSettings, survey_id):
         return _rows(cur)
 
 
+def _slot_words(text):
+    """'1796237162525_LRMS_DataTemplate.xlsx' / 'LRMS_DATA_TEMPLATE' -> 'LRMSDATATEMPLATE' (folder, upload
+    timestamp, extension and punctuation removed)."""
+    name = str(text or "").replace("\\", "/").rstrip("/").split("/")[-1]
+    name = re.sub(r"^\d{10,13}[-_ ]", "", name)
+    name = re.sub(r"\.[A-Za-z0-9]{1,5}$", "", name)
+    return re.sub(r"[^A-Z0-9]", "", name.upper())
+
+
+def _slot_rows(key, report_id, files):
+    """The current file rows of a validated slot: same report, and the slot key equal to (else contained in) the
+    file's slot_key / slot_path / slot_label / file_name. wfm_report_version.slot_key holds the file name
+    ('1796237162525_LRMS_DataTemplate.xlsx'), file_versions the slot ('LRMS_DATA_TEMPLATE')."""
+    k = _slot_words(key)
+    if not k:
+        return []
+    rows = [f for f in files if f.get("version_no") is not None
+            and (not report_id or not f.get("report_id") or str(f["report_id"]) == str(report_id))]
+    names = [(f, {_slot_words(f.get(c)) for c in ("slot_key", "slot_path", "slot_label", "file_name")} - {""})
+             for f in rows]
+    exact = [f for f, ws in names if k in ws]
+    return exact or [f for f, ws in names if any(k in w for w in ws)]
+
+
 def validation_staleness(validation, files):
-    """'current' / 'stale (D2 COMPARISON_MULTIPLE_PAVEMENT v1 validated, v2 current; ...)' / None (cannot tell).
-    Per validated slot: the verdict's version_no vs the current wfm_report_version row of that slot_key (and
-    report_id); a higher current version = uploaded again after the validation run."""
+    """'current' / 'stale (D2 COMPARISON v1 validated, v2 current; ...)' / None (no validated slot found among the
+    current files). Per validated slot: the verdict's version_no vs the current wfm_report_version row(s) of that
+    slot; a higher current version = uploaded again after the validation run."""
     slots = (validation or {}).get("slots") or {}
-    current = {}
-    for f in files or []:
-        if f.get("slot_key") is not None and f.get("version_no") is not None:
-            current.setdefault(str(f["slot_key"]), []).append(f)
     compared, newer = 0, []
     for key, s in slots.items():
-        rows = [f for f in current.get(key, []) if not s.get("report_id") or not f.get("report_id")
-                or str(f["report_id"]) == str(s["report_id"])]
+        rows = _slot_rows(key, s.get("report_id"), files or [])
         if not rows or s.get("version_no") is None:
             continue
         compared += 1
@@ -280,7 +299,8 @@ def validation_staleness(validation, files):
             newer.append(f"{s.get('group_code') or ''} {key} v{s['version_no']} validated, v{now} current".strip())
     if not compared:
         return None
-    return "current" if not newer else f"stale ({'; '.join(newer[:3])}{' ...' if len(newer) > 3 else ''})"
+    text = "current" if not newer else f"stale ({'; '.join(newer[:3])}{' ...' if len(newer) > 3 else ''})"
+    return text + (f" ({compared} of {len(slots)} validated slots compared)" if compared < len(slots) else "")
 
 
 def validation_text(row):

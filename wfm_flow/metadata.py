@@ -17,8 +17,11 @@ Ready (eligibility) - both must hold, else the survey is not fetched (files may 
     2. every report of WFM_REQUIRED_REPORTS (default D1,D2,D3,D4) has a wfm_report row (the newest per type) with
        current_status = 'REPORT_APPROVED' - only that status counts (not REPORT_VALIDATED, not approved_at alone)
     3. the newest vendor_submission_validation row (created_at desc): WFM_VALIDATION=not_failed (default) - not
-       FAILED / ERRORED (no validation run is accepted); passed - must be PASSED; warn - only shown; off - not read
-       (warn, the default: only shown on the run line; off: not read)
+       FAILED / ERRORED (no validation run is accepted); passed - must be PASSED; warn - only shown; off - not read.
+       Stale verdict: its file_versions do not hold every current file version (a re-upload after the validation
+       run) -> with 'passed' the survey waits for a new run; otherwise it is only shown.
+Files (current_files, WFM_FILES_FROM=versions): wfm_report_version rows of the survey's reports with is_latest = true,
+    is_archived = false, upload_kind not DISCREPANCY_SHEET / DISCREPANCY_RESPONSE; only these are copied (migrate.py).
 The lock checks below are off.
 Connection: the repository .env (DB_HOST, DB_PORT, DB_USER, DB_PASSWORD / DB_SECRET_NAME), database WFM_DB_NAME.
 """
@@ -31,7 +34,8 @@ from uuid import UUID
 
 from .settings import WfmSettings
 
-SCHEDULE_TABLE, REPORT_TABLE = "wfm_survey_schedule", "wfm_report"
+SCHEDULE_TABLE, REPORT_TABLE, VERSION_TABLE = "wfm_survey_schedule", "wfm_report", "wfm_report_version"
+DISCREPANCY_KINDS = ("DISCREPANCY_SHEET", "DISCREPANCY_RESPONSE")     # wfm_report_version.upload_kind not copied
 VALIDATION_TABLE = "vendor_submission_validation"
 VALIDATION_FAILED = {"FAILED", "ERRORED", "ERROR"}       # WFM_VALIDATION=not_failed: these block the survey
 
@@ -167,8 +171,8 @@ def latest_validation(cur, cfg, survey_id=None):
     v_schema, v_cols = find_table(cur, VALIDATION_TABLE, cfg.wfm_schema)
     if not v_schema or "survey_schedule_id" not in v_cols:
         return {}
-    cols = [c for c in ("survey_schedule_id", "status", "error_count", "created_at", "finished_at", "report_key")
-            if c in v_cols]
+    cols = [c for c in ("survey_schedule_id", "status", "error_count", "created_at", "finished_at", "report_key",
+                        "file_versions") if c in v_cols]
     order = "created_at" if "created_at" in v_cols else "finished_at" if "finished_at" in v_cols else None
     q = sql.SQL("SELECT DISTINCT ON (survey_schedule_id) {} FROM {}.{} WHERE survey_schedule_id IS NOT NULL").format(
         sql.SQL(", ").join(map(sql.Identifier, cols)), sql.Identifier(v_schema), sql.Identifier(VALIDATION_TABLE))
@@ -178,6 +182,66 @@ def latest_validation(cur, cfg, survey_id=None):
         sql.SQL(", {} DESC NULLS LAST").format(sql.Identifier(order)) if order else sql.SQL(""))
     cur.execute(q)
     return {str(r["survey_schedule_id"]): r for r in _rows(cur)}
+
+
+def current_files(cfg: WfmSettings, survey_id):
+    """The current files of the survey: [{report_type, id, slot_path, file_name, file_storage_path, version_no,
+    file_checksum, upload_kind}] from wfm_report_version (is_latest, not archived, not a discrepancy upload).
+    None when the table is not there (the whole upload folder is used then)."""
+    from psycopg2 import sql
+    with connect(cfg) as conn, conn.cursor() as cur:
+        r_schema, r_cols = find_table(cur, REPORT_TABLE, cfg.wfm_schema)
+        v_schema, v_cols = find_table(cur, VERSION_TABLE, cfg.wfm_schema)
+        if not v_schema or not r_schema or "report_id" not in v_cols or "file_storage_path" not in v_cols:
+            return None
+        cols = [sql.SQL("r.report_type")] + [sql.SQL("v.{}").format(sql.Identifier(c)) for c in
+                ("id", "slot_path", "file_name", "file_storage_path", "version_no", "file_checksum", "upload_kind")
+                if c in v_cols]
+        where = [sql.SQL("r.survey_schedule_id::text = {}").format(sql.Literal(str(survey_id)))]
+        if "is_latest" in v_cols:
+            where.append(sql.SQL("v.is_latest IS TRUE"))
+        if "is_archived" in v_cols:
+            where.append(sql.SQL("v.is_archived IS NOT TRUE"))
+        if "upload_kind" in v_cols:
+            where.append(sql.SQL("(v.upload_kind IS NULL OR v.upload_kind NOT IN ({}))").format(
+                sql.SQL(", ").join(map(sql.Literal, DISCREPANCY_KINDS))))
+        cur.execute(sql.SQL("SELECT {} FROM {}.{} r JOIN {}.{} v ON v.report_id = r.id WHERE ").format(
+            sql.SQL(", ").join(cols), sql.Identifier(r_schema), sql.Identifier(REPORT_TABLE),
+            sql.Identifier(v_schema), sql.Identifier(VERSION_TABLE)) + sql.SQL(" AND ").join(where)
+            + sql.SQL(" ORDER BY r.report_type"))
+        return _rows(cur)
+
+
+def _strings(value):
+    """Every string inside a JSON value (file_versions may be a list, a dict or JSON text)."""
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+        except ValueError:
+            return {value.strip()}
+        return _strings(parsed) if not isinstance(parsed, str) else {parsed.strip()}
+    if isinstance(value, dict):
+        return set().union(*map(_strings, value.keys()), *map(_strings, value.values())) if value else set()
+    if isinstance(value, (list, tuple)):
+        return set().union(*map(_strings, value)) if value else set()
+    return {str(value)} if value is not None else set()
+
+
+def validation_staleness(validation, files):
+    """'current' / 'stale (N current file version(s) not validated)' / None (cannot tell: no verdict, no
+    file_versions, or none of its values is a version id of the current files)."""
+    if not validation or not files or not validation.get("file_versions"):
+        return None
+    seen = _strings(validation["file_versions"])
+    ids = {str(f["id"]) for f in files if f.get("id")}
+    if not ids:
+        return None
+    others = {str(f.get(k)) for f in files for k in ("file_checksum", "file_storage_path") if f.get(k)}
+    if not seen & (ids | others):
+        return None                               # another id scheme: cannot compare
+    new = [f for f in files if str(f.get("id")) not in seen
+           and str(f.get("file_checksum") or "") not in seen and str(f.get("file_storage_path") or "") not in seen]
+    return "current" if not new else f"stale ({len(new)} current file version(s) not validated)"
 
 
 def validation_text(row):

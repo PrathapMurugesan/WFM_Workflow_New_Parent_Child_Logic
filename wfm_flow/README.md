@@ -42,15 +42,24 @@ zone / phase / cycle / UPC                                             (unzipped
    | `stopped` | stopped at a step: a warning outside `WFM_CONTINUE_ON_WARNING`, or a DB check with blockers (`stopped_at` names it) | again only when the survey changes in WFM (new upload / version); else `--survey <id> --force` |
    | `failed` | the copy failed, or a step failed / crashed | retried, up to `WFM_MAX_ATTEMPTS` (3) |
    | `running` | being processed (left behind only if the machine stopped) | processed again |
-3. **Upload there?** `<WFM_REPORTS_S3_ROOT>/<survey id>/` must have files - else the same folder in a year folder
+3. **Current files** (`WFM_FILES_FROM=versions`, default): the survey's `wfm_report_version` rows with
+   `is_latest = true`, `is_archived = false` and `upload_kind` not `DISCREPANCY_SHEET` / `DISCREPANCY_RESPONSE`.
+   Only these files are copied (plus the side files of a listed shapefile: `.dbf` / `.shx` / `.prj` of the same name);
+   older, archived and discrepancy uploads in the folder are left out (listed in the manifest). A current file that
+   is not in the S3 folder → the survey waits (`files_missing`, logged, checked again the next night). With
+   `WFM_VALIDATION=passed`, a verdict whose `file_versions` miss a current file version (re-upload after the
+   validation run) → waits (`stale_validation`); in the other modes the stale verdict is only shown. No
+   `wfm_report_version` row → the whole folder, as before. `wfm_report_handoff_log` is not written (WFM's table);
+   the processed log prevents a second run.
+4. **Upload there?** `<WFM_REPORTS_S3_ROOT>/<survey id>/` must have files - else the same folder in a year folder
    next to it, newest year first: `.../wfm/2027/reports/<survey id>/`, `.../wfm/2026/reports/<survey id>/`
    (`WFM_REPORTS_YEARS`). The trigger log names the folder when the upload came from a year folder.
-4. **MIGRATE** to `<WFM_STAGE_S3>/Zone D/Phase 1/Cycle 2/N_04018_05002_AP/Deliverable 1 - RAMS Data/...`
+5. **MIGRATE** to `<WFM_STAGE_S3>/Zone D/Phase 1/Cycle 2/N_04018_05002_AP/Deliverable 1 - RAMS Data/...`
    (d2, d3, d4 alike). The UPC folder is emptied first. Zips are opened into the folder of their name, upload
    timestamps are removed (a file uploaded twice: the newest), videos are left out, damaged zip entries are recovered
    and checked by CRC. The manifest of every file goes to `<WFM_STAGE_S3>/_manifests/<survey id>.json` and
    `logs/wfm/manifests/`.
-5. **The stages**, one `run.py --scheduled --only <stage> --zone D --phase 1 --cycle 2 --upc N/04018/05002/AP` each,
+6. **The stages**, one `run.py --scheduled --only <stage> --zone D --phase 1 --cycle 2 --upc N/04018/05002/AP` each,
    with `RAW_S3_ROOT=<WFM_STAGE_S3>`: **bronze → silver → images → gold → push_silver → push_gold** — every S3 layer
    first, the database only after gold.
    - stage OK → the next stage;
@@ -59,7 +68,7 @@ zone / phase / cycle / UPC                                             (unzipped
    - any other warning, a **FAILED** step, or a database **check with blockers** → the survey stops there;
    - push_silver / push_gold write only after their own clean check (one transaction each; an error rolls back).
    Each survey is its own run; gold only changes the rows of that survey.
-6. The processed log gets the result, the passed warnings, every run log folder (`logs/run_<time>/`) and, when
+7. The processed log gets the result, the passed warnings, every run log folder (`logs/run_<time>/`) and, when
    stopped, the step and why.
 
 Surveys run one after another. One survey stopping or failing never stops the next one; only a settings problem
@@ -78,7 +87,7 @@ chmod +x wfm_flow/install_cron.sh && ./wfm_flow/install_cron.sh --daily-ist 00:3
 ```
 
 Needs, besides what the pipeline needs: S3 read on `s3://nhai-dhms-uat/wfm_reports/staging/wfm/reports/`, read / write
-/ delete on `WFM_STAGE_S3` and write on `WFM_STATE_S3`; SELECT on `wfm_survey_schedule`, `wfm_report`, `master_zone`,
+/ delete on `WFM_STAGE_S3` and write on `WFM_STATE_S3`; SELECT on `wfm_survey_schedule`, `wfm_report`, `wfm_report_version`, `vendor_submission_validation`, `master_zone`,
 `upc_project_zone`, `master_region_zone`, `master_state`, `master_piu` (the last four only for names).
 
 ## Commands
@@ -128,6 +137,7 @@ anywhere takes the default. A key set but empty stays empty (`WFM_STATE_S3=` →
 | `WFM_FINAL_STATUSES` | `Survey Final Approved` | ready statuses (comma separated) |
 | `WFM_REQUIRED_REPORTS` | `D1,D2,D3,D4` | report types that must be `REPORT_APPROVED` (empty = status alone) |
 | `WFM_VALIDATION` | `not_failed` | newest validation run: `not_failed` (FAILED / ERRORED waits), `passed` (required), `warn` (shown), `off` |
+| `WFM_FILES_FROM` | `versions` | `versions` = only the current files of `wfm_report_version`; `folder` = every file of the upload folder |
 | `WFM_SOURCE_SYSTEM` | `NSV` | only schedules of this `source_system` |
 | `WFM_MAX_ATTEMPTS` | `3` | retries of a failed survey |
 | `WFM_CONTINUE_ON_WARNING` | `bronze,silver,images` | stages whose warning is recorded and passed; empty = stop at every warning |

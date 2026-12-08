@@ -9,13 +9,18 @@ trigger.py - process every WFM survey that is 'Survey Final Approved' and not pr
     passed on to run.py:  --no-write  --from <stage>  --to <stage>  --db <database>
 
 For each survey:
-  1. Postgres: wfm_survey_schedule + its wfm_report rows; ready = current_status in WFM_FINAL_STATUSES
-     (metadata.py); zone (master_zone.zone_code), phase, cycle, UPC from the schedule row
+  1. Postgres: wfm_survey_schedule + its wfm_report rows; ready = current_status in WFM_FINAL_STATUSES, D1..D4
+     REPORT_APPROVED, newest validation run not FAILED (WFM_VALIDATION) - metadata.py; zone (master_zone.zone_code),
+     phase, cycle, UPC from the schedule row
   2. processed log (state.py): 'ok' is never processed again; 'stopped' only when the upload changed;
      'failed' is retried up to WFM_MAX_ATTEMPTS times
   3. S3: the upload must be there - <WFM_REPORTS_S3_ROOT>/<survey id>/ with D1..D4, else in a year folder next
      to it: .../wfm/reports/ -> .../wfm/2027/reports/<id>/, .../wfm/2026/reports/<id>/ (WFM_REPORTS_YEARS)
-  4. MIGRATE (migrate.py): unzipped, no videos -> <WFM_STAGE_S3>/Zone D/Phase 1/Cycle 2/<UPC>/Deliverable 1..4/
+     the current files: wfm_report_version (is_latest, not archived, no discrepancy upload; WFM_FILES_FROM=versions)
+     must all be in that folder, else the survey waits (files_missing); with WFM_VALIDATION=passed a verdict older
+     than the current files (file_versions) waits too (stale_validation)
+  4. MIGRATE (migrate.py): only the current files, unzipped, no videos ->
+     <WFM_STAGE_S3>/Zone D/Phase 1/Cycle 2/<UPC>/Deliverable 1..4/
   5. run.py --scheduled --only <stage> --zone --phase --cycle --upc, one stage after another, RAW_S3_ROOT =
      <WFM_STAGE_S3>:  bronze -> silver -> images -> gold -> push_silver -> push_gold  (the database last)
      - a stage OK -> the next one
@@ -39,7 +44,7 @@ from pathlib import Path
 
 from . import metadata
 from .migrate import migrate
-from .report_storage import DELIVERABLE_FOLDER
+from .report_storage import DELIVERABLE_FOLDER, select_current
 from .settings import ROOT, WfmSettings
 from .state import State
 
@@ -125,20 +130,47 @@ def _upload_at(location):
         found = {f"d{DELIVERABLE_FOLDER.match(p.relative_to(base).parts[0]).group(1)}" for p in files
                  if DELIVERABLE_FOLDER.match(p.relative_to(base).parts[0])}
         newest = max((p.stat().st_mtime for p in files), default=None)
-        return {"location": location, "deliverables": sorted(found), "files": len(files), "newest": newest} if files else None
+        keys = [p.relative_to(base).as_posix() for p in files]
+        return {"location": location, "deliverables": sorted(found), "files": len(files), "newest": newest,
+                "keys": keys} if files else None
     bucket, _, prefix = location[5:].partition("/")
-    files, newest, found = 0, None, set()
+    files, newest, found, keys = 0, None, set(), []
     for page in _s3().get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=prefix):
         for obj in page.get("Contents", []):
             if obj["Key"].endswith("/"):
                 continue
             files += 1
+            keys.append(obj["Key"][len(prefix):])
             stamp = obj["LastModified"].isoformat()
             newest = max(newest or stamp, stamp)
             m = DELIVERABLE_FOLDER.match(obj["Key"][len(prefix):].split("/")[0])
             if m:
                 found.add(f"d{m.group(1)}")
-    return {"location": location, "deliverables": sorted(found), "files": files, "newest": newest} if files else None
+    return {"location": location, "deliverables": sorted(found), "files": files, "newest": newest,
+            "keys": keys} if files else None
+
+
+def current_files_check(cfg, sid, upload, validation):
+    """(skip action or None, why / summary, current file rows or None) - the doc's steps 2 (stale verdict) + 3.
+    None rows = the whole upload folder is used (WFM_FILES_FROM=folder, no wfm_report_version table / rows)."""
+    if cfg.files_from != "versions":
+        return None, "files: whole upload folder (WFM_FILES_FROM=folder)", None
+    rows = metadata.current_files(cfg, sid)
+    if rows is None:
+        return None, "files: no wfm_report_version table - whole upload folder", None
+    if not rows:
+        return None, "files: no current wfm_report_version row - whole upload folder", None
+    keys = [r["file_storage_path"] for r in rows if r.get("file_storage_path")]
+    kept, left_out, missing = select_current(upload.get("keys", []), keys, sid)
+    if missing:
+        return "files_missing", (f"{len(missing)} of {len(keys)} current file(s) (wfm_report_version) not in "
+                                 f"{upload['location']}: {missing[:3]}"), rows
+    stale = metadata.validation_staleness(validation, rows)
+    summary = f"files {len(keys)} current (wfm_report_version), {len(left_out)} other upload(s) left out" + (
+        f"; validation verdict {stale}" if stale else "")
+    if stale and stale.startswith("stale") and cfg.validation_mode == "passed":
+        return "stale_validation", f"validation verdict {stale} - waits for a new validation run", rows
+    return None, summary, rows
 
 
 def run_log_result(log_dir: Path, before: set):
@@ -291,6 +323,18 @@ def main(args=None):
             log(f"  skip {sid}: final approved, but nothing in {roots[0]}/{sid}/"
                 + (f" or the year folders ({len(roots) - 1})" if len(roots) > 1 else "") + " yet")
             continue
+        try:
+            skip, files_info, current = current_files_check(cfg, sid, upload, item.get("validation"))
+        except Exception as e:                                   # noqa: BLE001
+            counts["db_error"] = counts.get("db_error", 0) + 1
+            log(f"  skip {sid}: cannot read wfm_report_version ({type(e).__name__}: {e})")
+            continue
+        if skip and not o.force:
+            counts[skip] = counts.get(skip, 0) + 1
+            log(f"  skip {sid}: {skip} - {files_info}")
+            continue
+        if skip == "files_missing":                              # --force: what the folder has
+            current, files_info = None, f"FORCED although {files_info} - whole upload folder"
         last = state.get(sid)
         fp = metadata.fingerprint(item["schedule"], item["reports"])
         reason = "forced" if o.force else "again" if last.get("status") in DONE else \
@@ -300,6 +344,7 @@ def main(args=None):
             + ("" if upload["location"].startswith(roots[0].rstrip("/") + "/") else f" from {upload['location']}")
             + (f"  validation {metadata.validation_text(item.get('validation'))}"
                if cfg.validation_mode != "off" else ""))
+        log(f"          {files_info}")
         if o.dry_run:
             counts["would_run"] = counts.get("would_run", 0) + 1
             continue
@@ -315,7 +360,7 @@ def main(args=None):
         started = datetime.now()
         try:
             manifest = migrate(upload["location"], sid, d["zone"], d["phase"], d["cycle"], d["upc"], cfg.stage_root(),
-                               log=log)
+                               log=log, current_files=current)
             (work / "manifests").mkdir(parents=True, exist_ok=True)
             (work / "manifests" / f"{sid}.json").write_text(json.dumps(manifest, indent=2, default=str), encoding="utf-8")
         except Exception as e:                                   # noqa: BLE001

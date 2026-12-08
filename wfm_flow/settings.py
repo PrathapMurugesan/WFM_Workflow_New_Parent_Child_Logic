@@ -41,6 +41,9 @@ DEFAULTS = {
     # (PASSED or no validation run: it runs) | passed = runs only when PASSED | warn = only shown on the run line |
     # off = not read
     "WFM_VALIDATION": "not_failed",
+    # which files of the upload folder are copied: versions = only the current files of wfm_report_version
+    # (is_latest, not archived, no DISCREPANCY_SHEET / DISCREPANCY_RESPONSE) | folder = every file of the folder
+    "WFM_FILES_FROM": "versions",
     # only schedules of this source_system (empty = all)
     "WFM_SOURCE_SYSTEM": "NSV",
     # a failed survey (copy error, crash) is retried on the next runs up to this many times
@@ -90,6 +93,13 @@ class WfmSettings:
         mode = self.get("WFM_VALIDATION").lower() or "off"
         if mode not in ("off", "warn", "not_failed", "passed"):
             raise RuntimeError(f"WFM_VALIDATION={mode!r}: use not_failed, passed, warn or off")
+        return mode
+
+    @property
+    def files_from(self):
+        mode = self.get("WFM_FILES_FROM").lower() or "versions"
+        if mode not in ("versions", "folder"):
+            raise RuntimeError(f"WFM_FILES_FROM={mode!r}: use versions or folder")
         return mode
 
     @property

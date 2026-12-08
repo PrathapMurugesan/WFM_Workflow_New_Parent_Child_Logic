@@ -82,9 +82,18 @@ class Target:
         return f"{self.root}/{rel}".rstrip("/")
 
 
-def migrate(source, survey_id, zone, phase, cycle, upc, dest, log=print):
-    """Copy + unzip one upload into dest. Returns the manifest (dict)."""
-    upload = ReportStorage.open(source)
+def migrate(source, survey_id, zone, phase, cycle, upc, dest, log=print, current_files=None):
+    """Copy + unzip one upload into dest. Returns the manifest (dict).
+    current_files: the wfm_report_version rows of the current files (metadata.current_files); only those files (and
+    their side files) are copied. None = every file of the upload folder. A listed file not in the folder -> error."""
+    keep = None if current_files is None else [f["file_storage_path"] for f in current_files if f.get("file_storage_path")]
+    upload = ReportStorage.open(source, keep, survey_id)
+    if upload.missing:
+        raise RuntimeError(f"{len(upload.missing)} current file(s) of wfm_report_version not in {upload.describe()}: "
+                           f"{upload.missing[:5]}")
+    if keep is not None:
+        log(f"  wfm_report_version: {len(keep)} current file(s); {len(upload.excluded)} other file(s) of the folder "
+            f"left out (older / archived / discrepancy uploads)")
     if not upload.folders:
         raise RuntimeError(f"no deliverable folder (D1..D4) in {upload.describe()}")
     out = Target(dest)
@@ -95,7 +104,9 @@ def migrate(source, survey_id, zone, phase, cycle, upc, dest, log=print):
                 "location": out.url(folder), "zone": zone, "phase": phase, "cycle": cycle, "upc": upc,
                 "started_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                 "deliverable_folders": dict(upload.folders), "zips": getattr(upload, "zips", []),
-                "earlier_files_removed": removed, "files": [], "skipped_videos": [], "unreadable": []}
+                "earlier_files_removed": removed, "files": [], "skipped_videos": [], "unreadable": [],
+                "selected_by": "folder" if keep is None else "wfm_report_version",
+                "current_files": current_files, "not_current_left_out": upload.excluded}
     log(f"MIGRATE {upload.describe()} -> {out.url(folder)}  ({len(files)} file(s) after unzipping, "
         f"{removed} earlier file(s) removed)")
 

@@ -89,8 +89,10 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(trigger, "RUN_PY", fake)
     items = [schedule()]
     monkeypatch.setattr(metadata, "list_surveys", lambda cfg, sid=None: [i for i in items if not sid or i["schedule"]["id"] == sid])
+    files = {"rows": None}                                     # wfm_report_version rows (None: no table)
+    monkeypatch.setattr(metadata, "current_files", lambda cfg, sid: files["rows"])
     make_upload(uploads)
-    return {"tmp": tmp_path, "trigger": trigger, "items": items, "stage": stage,
+    return {"tmp": tmp_path, "trigger": trigger, "items": items, "stage": stage, "files": files,
             "calls": lambda: json.loads((tmp_path / "calls.json").read_text()) if (tmp_path / "calls.json").exists() else [],
             "state": lambda: json.loads((tmp_path / "work" / "state" / "wfm_trigger_state.json").read_text())}
 
@@ -302,3 +304,73 @@ def test_s3_year_folder_names():
     assert trigger.upload_roots(Cfg()) == ["s3://b/wfm_reports/staging/wfm/reports",
                                            "s3://b/wfm_reports/staging/wfm/2027/reports",
                                            "s3://b/wfm_reports/staging/wfm/2026/reports"]
+
+
+def version_rows(*paths, ids=None):
+    """wfm_report_version rows; file_storage_path = the S3 key with the WFM root in front."""
+    return [{"report_type": p.split("/")[0], "id": (ids or [f"v{i}" for i in range(len(paths))])[i],
+             "file_storage_path": f"wfm_reports/staging/wfm/reports/{SID}/{p}"} for i, p in enumerate(paths)]
+
+
+CURRENT = ["D1/1793260589326-LRMS_DataTemplate.xlsx", "D2/1793260589400-D2 Comparison File.xlsm",
+           "D3/GIS Mapping -As Per CA/GIS Shape Files/Cracking/1793260591234-Cracking.shp",
+           "D4/1794207928512-Crack_Images_DHMS.zip"]
+
+
+def test_select_current_files():
+    from wfm_flow.report_storage import select_current
+    raw = ["D1/1793260589326-LRMS.xlsx", "D1/1693260589326-LRMS.xlsx", "D1/1793260589999-Discrepancy.xlsx",
+           "D3/S/1793260591234-Cracking.shp", "D3/S/1793260591240-Cracking.dbf", "D3/S/1793260591241-Cracking.shx"]
+    keys = [f"s3://bucket/wfm/reports/{SID}/D1/1793260589326-LRMS.xlsx", f"wfm/reports/{SID}/D3/S/1793260591234-Cracking.shp",
+            f"wfm/reports/{SID}/D2/1799999999999-gone.xlsx"]
+    kept, out, missing = select_current(raw, keys, SID)
+    assert kept == ["D1/1793260589326-LRMS.xlsx", "D3/S/1793260591234-Cracking.shp", "D3/S/1793260591240-Cracking.dbf",
+                    "D3/S/1793260591241-Cracking.shx"]                    # + the side files of the shapefile
+    assert out == ["D1/1693260589326-LRMS.xlsx", "D1/1793260589999-Discrepancy.xlsx"]
+    assert missing == [keys[2]]
+    kept, _, missing = select_current(raw, ["other/prefix/1793260589326-LRMS.xlsx"], SID)    # no survey id: by name
+    assert kept == ["D1/1793260589326-LRMS.xlsx"] and not missing
+
+
+def test_validation_staleness():
+    from wfm_flow.metadata import validation_staleness
+    rows = version_rows(*CURRENT, ids=["a", "b", "c", "d"])
+    assert validation_staleness({"status": "PASSED", "file_versions": '{"D1": "a", "D2": "b", "D3": "c", "D4": "d"}'},
+                                rows) == "current"
+    assert validation_staleness({"status": "PASSED", "file_versions": ["a", "b", "c", "old"]}, rows) ==         "stale (1 current file version(s) not validated)"
+    assert validation_staleness({"status": "PASSED", "file_versions": ["x1", "x2"]}, rows) is None    # cannot compare
+    assert validation_staleness({"status": "PASSED"}, rows) is None and validation_staleness(None, rows) is None
+
+
+def test_trigger_copies_only_the_current_files(env, capsys):
+    up = env["tmp"] / "uploads" / SID
+    (up / "D2" / "1799999999999-Discrepancy Sheet.xlsx").write_bytes(b"discrepancy")    # not in the version rows
+    env["files"]["rows"] = version_rows(*CURRENT)
+    assert env["trigger"].main([]) == 0
+    assert len(env["calls"]()) == 6
+    assert "files 4 current (wfm_report_version), 3 other upload(s) left out" in capsys.readouterr().out
+    upc = env["stage"] / "Zone D/Phase 1/Cycle 2/N_04018_05002_AP"
+    names = sorted(p.name for p in upc.rglob("*") if p.is_file())
+    assert names == ["Cracking.shp", "D2 Comparison File.xlsm", "LRMS_DataTemplate.xlsx", "a.jpg"]
+    assert (upc / "Deliverable 1 - RAMS Data/LRMS_DataTemplate.xlsx").read_bytes() == b"new"
+    m = json.loads((env["stage"] / "_manifests" / f"{SID}.json").read_text())
+    assert m["selected_by"] == "wfm_report_version" and len(m["not_current_left_out"]) == 3
+
+
+def test_trigger_waits_when_a_current_file_is_not_in_s3(env, capsys):
+    env["files"]["rows"] = version_rows(*CURRENT, "D2/1800000000000-new upload.xlsx")
+    assert env["trigger"].main([]) == 0
+    assert env["calls"]() == [] and SID not in (env["state"]() if (env["tmp"] / "work/state/wfm_trigger_state.json").exists() else {})
+    out = capsys.readouterr().out
+    assert "files_missing - 1 of 5 current file(s)" in out and "'files_missing': 1" in out
+
+
+def test_stale_passed_verdict_waits_only_in_passed_mode(env, monkeypatch, capsys):
+    env["files"]["rows"] = version_rows(*CURRENT, ids=["a", "b", "c", "d"])
+    env["items"][0] = schedule(validation={"status": "PASSED", "file_versions": ["a", "b", "c", "old"]})
+    monkeypatch.setenv("WFM_VALIDATION", "passed")
+    assert env["trigger"].main([]) == 0
+    assert env["calls"]() == [] and "stale_validation" in capsys.readouterr().out
+    monkeypatch.setenv("WFM_VALIDATION", "not_failed")
+    assert env["trigger"].main([]) == 0
+    assert len(env["calls"]()) == 6 and "validation verdict stale (1" in capsys.readouterr().out

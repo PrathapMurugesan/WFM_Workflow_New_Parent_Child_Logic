@@ -30,8 +30,8 @@ zone / phase / cycle / UPC                                             (unzipped
    `wfm_report.current_status = 'REPORT_APPROVED'` (newest row per type; `REPORT_VALIDATED` or a filled
    `approved_at` alone do not count). Otherwise the files may be incomplete or still change, so the survey waits
    (logged as `skip … not_ready - D3: REPORT_SUBMITTED (needs REPORT_APPROVED)`; a final-approved survey with no `wfm_report` row at all is only counted, as `no_reports`). The newest
-   `vendor_submission_validation` row is shown on the run line (`WFM_VALIDATION=warn`), or required to be
-   `PASSED` (`WFM_VALIDATION=passed`). Zone = `master_zone.zone_code` of `nsv_zone_id` (else of the project's
+   `vendor_submission_validation` row must not be `FAILED` / `ERRORED` (`WFM_VALIDATION=not_failed`, default; a
+   survey without a validation run goes on), or must be `PASSED` (`passed`), or is only shown (`warn`). Zone = `master_zone.zone_code` of `nsv_zone_id` (else of the project's
    `upc_project_zone`), phase = `survey_phase`, cycle = `survey_cycle`, UPC = `upc`.
 2. **Processed log** (one entry per survey id):
 
@@ -127,7 +127,7 @@ anywhere takes the default. A key set but empty stays empty (`WFM_STATE_S3=` →
 | `WFM_DB_NAME`, `WFM_DB_SCHEMA` | `DB_NAME`, `DB_SCHEMA` | where `wfm_survey_schedule` / `wfm_report` are |
 | `WFM_FINAL_STATUSES` | `Survey Final Approved` | ready statuses (comma separated) |
 | `WFM_REQUIRED_REPORTS` | `D1,D2,D3,D4` | report types that must be `REPORT_APPROVED` (empty = status alone) |
-| `WFM_VALIDATION` | `warn` | newest validation run: `off`, `warn` (shown), `passed` (required) |
+| `WFM_VALIDATION` | `not_failed` | newest validation run: `not_failed` (FAILED / ERRORED waits), `passed` (required), `warn` (shown), `off` |
 | `WFM_SOURCE_SYSTEM` | `NSV` | only schedules of this `source_system` |
 | `WFM_MAX_ATTEMPTS` | `3` | retries of a failed survey |
 | `WFM_CONTINUE_ON_WARNING` | `bronze,silver,images` | stages whose warning is recorded and passed; empty = stop at every warning |

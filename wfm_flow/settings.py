@@ -37,9 +37,10 @@ DEFAULTS = {
     # ... AND these wfm_report types must each have current_status REPORT_APPROVED (newest row per type; comma
     # separated; empty = the survey status alone decides)
     "WFM_REQUIRED_REPORTS": "D1,D2,D3,D4",
-    # newest vendor_submission_validation row of the survey: off = not read | warn = shown on the run line, the
-    # survey runs whatever it says | passed = the survey runs only when it is PASSED
-    "WFM_VALIDATION": "warn",
+    # newest vendor_submission_validation row of the survey: not_failed = a FAILED / ERRORED run holds the survey back
+    # (PASSED or no validation run: it runs) | passed = runs only when PASSED | warn = only shown on the run line |
+    # off = not read
+    "WFM_VALIDATION": "not_failed",
     # only schedules of this source_system (empty = all)
     "WFM_SOURCE_SYSTEM": "NSV",
     # a failed survey (copy error, crash) is retried on the next runs up to this many times
@@ -87,8 +88,8 @@ class WfmSettings:
     @property
     def validation_mode(self):
         mode = self.get("WFM_VALIDATION").lower() or "off"
-        if mode not in ("off", "warn", "passed"):
-            raise RuntimeError(f"WFM_VALIDATION={mode!r}: use off, warn or passed")
+        if mode not in ("off", "warn", "not_failed", "passed"):
+            raise RuntimeError(f"WFM_VALIDATION={mode!r}: use not_failed, passed, warn or off")
         return mode
 
     @property

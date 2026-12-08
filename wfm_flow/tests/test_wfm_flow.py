@@ -233,6 +233,11 @@ def test_validation_modes():
     assert not ok and why == ["validation: FAILED (12 errors, 2026-12-01 10:00) (needs PASSED)"]
     assert not eligibility(item["schedule"], item["reports"], final, [], None, "passed")[0]
     assert eligibility(item["schedule"], item["reports"], final, [], {"status": "passed"}, "passed")[0]
+    ok, why = eligibility(item["schedule"], item["reports"], final, [], failed, "not_failed")
+    assert not ok and why[0].startswith("validation: FAILED (12 errors")
+    assert not eligibility(item["schedule"], item["reports"], final, [], {"status": "ERRORED"}, "not_failed")[0]
+    assert eligibility(item["schedule"], item["reports"], final, [], None, "not_failed")[0]
+    assert eligibility(item["schedule"], item["reports"], final, [], {"status": "PASSED"}, "not_failed")[0]
 
 
 def test_trigger_waits_for_the_reports_and_logs_why(env, capsys):
@@ -241,9 +246,12 @@ def test_trigger_waits_for_the_reports_and_logs_why(env, capsys):
     assert env["calls"]() == []
     out = capsys.readouterr().out
     assert "D3: REPORT_SUBMITTED (needs REPORT_APPROVED)" in out and "D4: no report" in out
-    env["items"][0] = schedule(validation={"status": "FAILED", "error_count": 3})       # default warn: runs
+    env["items"][0] = schedule(validation={"status": "FAILED", "error_count": 3})       # default not_failed: waits
     assert env["trigger"].main([]) == 0
-    assert len(env["calls"]()) == 6 and "validation FAILED (3 errors)" in capsys.readouterr().out
+    assert env["calls"]() == [] and "not_ready - validation: FAILED (3 errors)" in capsys.readouterr().out
+    env["items"][0] = schedule(validation={"status": "PASSED"})
+    assert env["trigger"].main([]) == 0
+    assert len(env["calls"]()) == 6 and "validation PASSED" in capsys.readouterr().out
 
 
 def test_final_approved_without_any_report_is_counted_quietly(env, capsys):

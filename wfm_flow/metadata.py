@@ -16,7 +16,8 @@ Ready (eligibility) - both must hold, else the survey is not fetched (files may 
        active, not deleted
     2. every report of WFM_REQUIRED_REPORTS (default D1,D2,D3,D4) has a wfm_report row (the newest per type) with
        current_status = 'REPORT_APPROVED' - only that status counts (not REPORT_VALIDATED, not approved_at alone)
-    3. WFM_VALIDATION=passed: the newest vendor_submission_validation row (created_at desc) must be PASSED
+    3. the newest vendor_submission_validation row (created_at desc): WFM_VALIDATION=not_failed (default) - not
+       FAILED / ERRORED (no validation run is accepted); passed - must be PASSED; warn - only shown; off - not read
        (warn, the default: only shown on the run line; off: not read)
 The lock checks below are off.
 Connection: the repository .env (DB_HOST, DB_PORT, DB_USER, DB_PASSWORD / DB_SECRET_NAME), database WFM_DB_NAME.
@@ -32,6 +33,7 @@ from .settings import WfmSettings
 
 SCHEDULE_TABLE, REPORT_TABLE = "wfm_survey_schedule", "wfm_report"
 VALIDATION_TABLE = "vendor_submission_validation"
+VALIDATION_FAILED = {"FAILED", "ERRORED", "ERROR"}       # WFM_VALIDATION=not_failed: these block the survey
 
 # names behind the schedule's ids
 LOOKUPS = {
@@ -205,7 +207,8 @@ def report_approved(row):
 
 def eligibility(schedule, reports, final_statuses, required_reports=(), validation=None, validation_mode="off"):
     """(ok, [reasons it is not]) for one survey: final status, each required report REPORT_APPROVED (newest row
-    per type), and with validation_mode 'passed' the newest validation run PASSED."""
+    per type), and the newest validation run: not FAILED / ERRORED (validation_mode 'not_failed') or PASSED
+    ('passed')."""
     why = []
     if not schedule:
         return False, ["no wfm_survey_schedule row"]
@@ -230,8 +233,11 @@ def eligibility(schedule, reports, final_statuses, required_reports=(), validati
             why.append(f"{t}: {r.get('current_status')} (needs REPORT_APPROVED)")
         elif CHECK_REPORT_LOCK and _true(r.get("is_locked")):
             why.append(f"{t}: report is locked")
-    if validation_mode == "passed" and str((validation or {}).get("status") or "").upper() != "PASSED":
+    v_status = str((validation or {}).get("status") or "").strip().upper()
+    if validation_mode == "passed" and v_status != "PASSED":
         why.append(f"validation: {validation_text(validation)} (needs PASSED)")
+    elif validation_mode == "not_failed" and v_status in VALIDATION_FAILED:
+        why.append(f"validation: {validation_text(validation)} (needs a new validation run that is not failed)")
     return not why, why
 
 

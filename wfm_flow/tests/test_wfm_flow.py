@@ -332,14 +332,49 @@ def test_select_current_files():
     assert kept == ["D1/1793260589326-LRMS.xlsx"] and not missing
 
 
+def run(status, when, *slots, errors=0):
+    """A vendor_submission_validation row; slots = (group_code, slot_key, version_no)."""
+    return {"status": status, "created_at": f"2026-12-0{when}", "error_count": errors,
+            "file_versions": json.dumps([{"slot_key": k, "report_id": f"r{g}", "group_code": g, "version_no": v}
+                                         for g, k, v in slots])}
+
+
+D1 = [("D1", "LRMS_DATA_TEMPLATE", 1), ("D1", "RIS_DATA_TEMPLATE", 1)]
+D2D4 = [("D2", "COMPARISON", 1), ("D4", "NSV_CRACKS_DHMS", 1)]
+
+
+def test_combine_validation_takes_the_newest_run_per_slot():
+    from wfm_flow.metadata import combine_validation, validation_text
+    # 00e09266: D1 FAILED, later D1 PASSED; D2+D4 FAILED, later PASSED -> PASSED
+    v = combine_validation([run("FAILED", "1T10:00", *D1, errors=3), run("FAILED", "1T10:05", *D2D4, errors=5),
+                            run("PASSED", "1T10:10", *D1), run("PASSED", "1T10:20", *D2D4)])
+    assert v["status"] == "PASSED" and not v["bad_slots"] and len(v["slots"]) == 4
+    # 14a4e9cf: newest run (D2+D4) FAILED, D1 PASSED before -> FAILED on the D2/D4 slots only
+    v = combine_validation([run("PASSED", "1T09:00", *D1), run("FAILED", "1T11:00", *D2D4, errors=7)])
+    assert v["status"] == "FAILED" and v["bad_slots"] == ["COMPARISON", "NSV_CRACKS_DHMS"] and v["error_count"] == 7
+    assert validation_text(v).startswith("FAILED (2 of 4 slots: D2 COMPARISON, D4 NSV_CRACKS_DHMS; 7 errors")
+    # a newer D1-only PASSED run does not hide the D2+D4 failure (the 'newest row' rule would)
+    v = combine_validation([run("FAILED", "1T11:00", *D2D4, errors=7), run("PASSED", "2T09:00", *D1)])
+    assert v["status"] == "FAILED"
+    assert combine_validation([run("ERRORED", "1T09:00", *D1), run("PASSED", "1T09:10", *D2D4)])["status"] == "ERRORED"
+    assert combine_validation([{"status": "RUNNING", "created_at": "2026-12-01"}]) is None
+    assert combine_validation([{"status": "FAILED", "created_at": "2026-12-01", "error_count": 2}])["status"] == "FAILED"
+
+
+def version_rows_slots(*slots):
+    return [{"report_type": g, "id": f"v{k}", "report_id": f"r{g}", "slot_key": k, "version_no": v,
+             "file_storage_path": f"x/{SID}/{p}"} for (g, k, v), p in zip(slots, CURRENT)]
+
+
 def test_validation_staleness():
-    from wfm_flow.metadata import validation_staleness
-    rows = version_rows(*CURRENT, ids=["a", "b", "c", "d"])
-    assert validation_staleness({"status": "PASSED", "file_versions": '{"D1": "a", "D2": "b", "D3": "c", "D4": "d"}'},
-                                rows) == "current"
-    assert validation_staleness({"status": "PASSED", "file_versions": ["a", "b", "c", "old"]}, rows) ==         "stale (1 current file version(s) not validated)"
-    assert validation_staleness({"status": "PASSED", "file_versions": ["x1", "x2"]}, rows) is None    # cannot compare
-    assert validation_staleness({"status": "PASSED"}, rows) is None and validation_staleness(None, rows) is None
+    from wfm_flow.metadata import combine_validation, validation_staleness
+    verdict = combine_validation([run("PASSED", "1T10:00", *D1), run("PASSED", "1T10:10", *D2D4)])
+    same = version_rows_slots(*D1, *D2D4)
+    assert validation_staleness(verdict, same) == "current"
+    newer = version_rows_slots(*D1, ("D2", "COMPARISON", 2), D2D4[1])
+    assert validation_staleness(verdict, newer) == "stale (D2 COMPARISON v1 validated, v2 current)"
+    assert validation_staleness(verdict, [{"slot_key": "OTHER", "version_no": 3}]) is None     # nothing to compare
+    assert validation_staleness(None, same) is None and validation_staleness({"status": "PASSED"}, same) is None
 
 
 def test_trigger_copies_only_the_current_files(env, capsys):
@@ -366,11 +401,12 @@ def test_trigger_waits_when_a_current_file_is_not_in_s3(env, capsys):
 
 
 def test_stale_passed_verdict_waits_only_in_passed_mode(env, monkeypatch, capsys):
-    env["files"]["rows"] = version_rows(*CURRENT, ids=["a", "b", "c", "d"])
-    env["items"][0] = schedule(validation={"status": "PASSED", "file_versions": ["a", "b", "c", "old"]})
+    from wfm_flow.metadata import combine_validation
+    env["files"]["rows"] = version_rows_slots(*D1, ("D2", "COMPARISON", 2), D2D4[1])
+    env["items"][0] = schedule(validation=combine_validation([run("PASSED", "1T10:00", *D1, *D2D4)]))
     monkeypatch.setenv("WFM_VALIDATION", "passed")
     assert env["trigger"].main([]) == 0
     assert env["calls"]() == [] and "stale_validation" in capsys.readouterr().out
     monkeypatch.setenv("WFM_VALIDATION", "not_failed")
     assert env["trigger"].main([]) == 0
-    assert len(env["calls"]()) == 6 and "validation verdict stale (1" in capsys.readouterr().out
+    assert len(env["calls"]()) == 6 and "validation verdict stale (D2 COMPARISON v1 validated, v2 current)" in         capsys.readouterr().out

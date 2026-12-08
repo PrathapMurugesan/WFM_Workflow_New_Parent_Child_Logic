@@ -29,8 +29,9 @@ zone / phase / cycle / UPC                                             (unzipped
    the survey is active and not deleted, **and** each report of `WFM_REQUIRED_REPORTS` (default D1–D4) has
    `wfm_report.current_status = 'REPORT_APPROVED'` (newest row per type; `REPORT_VALIDATED` or a filled
    `approved_at` alone do not count). Otherwise the files may be incomplete or still change, so the survey waits
-   (logged as `skip … not_ready - D3: REPORT_SUBMITTED (needs REPORT_APPROVED)`; a final-approved survey with no `wfm_report` row at all is only counted, as `no_reports`). The newest
-   `vendor_submission_validation` row must not be `FAILED` / `ERRORED` (`WFM_VALIDATION=not_failed`, default; a
+   (logged as `skip … not_ready - D3: REPORT_SUBMITTED (needs REPORT_APPROVED)`; a final-approved survey with no `wfm_report` row at all is only counted, as `no_reports`). Validation: a
+   `vendor_submission_validation` run covers a group of slots (`file_versions`), so each slot's verdict is the newest
+   run that covered it; the survey's verdict must not be `FAILED` / `ERRORED` (`WFM_VALIDATION=not_failed`, default; a
    survey without a validation run goes on), or must be `PASSED` (`passed`), or is only shown (`warn`). Zone = `master_zone.zone_code` of `nsv_zone_id` (else of the project's
    `upc_project_zone`), phase = `survey_phase`, cycle = `survey_cycle`, UPC = `upc`.
 2. **Processed log** (one entry per survey id):
@@ -47,8 +48,8 @@ zone / phase / cycle / UPC                                             (unzipped
    Only these files are copied (plus the side files of a listed shapefile: `.dbf` / `.shx` / `.prj` of the same name);
    older, archived and discrepancy uploads in the folder are left out (listed in the manifest). A current file that
    is not in the S3 folder → the survey waits (`files_missing`, logged, checked again the next night). With
-   `WFM_VALIDATION=passed`, a verdict whose `file_versions` miss a current file version (re-upload after the
-   validation run) → waits (`stale_validation`); in the other modes the stale verdict is only shown. No
+   `WFM_VALIDATION=passed`, a verdict whose validated `version_no` of a slot is older than the slot's current
+   `wfm_report_version` (re-upload after the validation run) → waits (`stale_validation`); in the other modes the stale verdict is only shown. No
    `wfm_report_version` row → the whole folder, as before. `wfm_report_handoff_log` is not written (WFM's table);
    the processed log prevents a second run.
 4. **Upload there?** `<WFM_REPORTS_S3_ROOT>/<survey id>/` must have files - else the same folder in a year folder

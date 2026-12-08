@@ -16,10 +16,12 @@ Ready (eligibility) - both must hold, else the survey is not fetched (files may 
        active, not deleted
     2. every report of WFM_REQUIRED_REPORTS (default D1,D2,D3,D4) has a wfm_report row (the newest per type) with
        current_status = 'REPORT_APPROVED' - only that status counts (not REPORT_VALIDATED, not approved_at alone)
-    3. the newest vendor_submission_validation row (created_at desc): WFM_VALIDATION=not_failed (default) - not
-       FAILED / ERRORED (no validation run is accepted); passed - must be PASSED; warn - only shown; off - not read.
-       Stale verdict: its file_versions do not hold every current file version (a re-upload after the validation
-       run) -> with 'passed' the survey waits for a new run; otherwise it is only shown.
+    3. vendor_submission_validation: a run validates a group of slots (file_versions), so each slot's verdict is the
+       newest run that covered it, and the survey is FAILED when any slot is (combine_validation).
+       WFM_VALIDATION=not_failed (default) - not FAILED / ERRORED (no validation run is accepted); passed - must be
+       PASSED; warn - only shown; off - not read.
+       Stale verdict: a slot's current wfm_report_version (slot_key) has a higher version_no than the one validated
+       (a re-upload after the run) -> with 'passed' the survey waits for a new run; otherwise it is only shown.
 Files (current_files, WFM_FILES_FROM=versions): wfm_report_version rows of the survey's reports with is_latest = true,
     is_archived = false, upload_kind not DISCREPANCY_SHEET / DISCREPANCY_RESPONSE; only these are copied (migrate.py).
 The lock checks below are off.
@@ -163,8 +165,8 @@ def list_surveys(cfg: WfmSettings, survey_id=None):
 
 
 def latest_validation(cur, cfg, survey_id=None):
-    """{survey id: newest vendor_submission_validation row (created_at desc)}; {} when WFM_VALIDATION=off or the
-    table is missing (a newer run adds a row, older rows are history)."""
+    """{survey id: combined verdict (combine_validation)} from every vendor_submission_validation row of the survey;
+    {} when WFM_VALIDATION=off or the table is missing."""
     from psycopg2 import sql
     if cfg.validation_mode == "off":
         return {}
@@ -173,15 +175,59 @@ def latest_validation(cur, cfg, survey_id=None):
         return {}
     cols = [c for c in ("survey_schedule_id", "status", "error_count", "created_at", "finished_at", "report_key",
                         "file_versions") if c in v_cols]
-    order = "created_at" if "created_at" in v_cols else "finished_at" if "finished_at" in v_cols else None
-    q = sql.SQL("SELECT DISTINCT ON (survey_schedule_id) {} FROM {}.{} WHERE survey_schedule_id IS NOT NULL").format(
+    q = sql.SQL("SELECT {} FROM {}.{} WHERE survey_schedule_id IS NOT NULL").format(
         sql.SQL(", ").join(map(sql.Identifier, cols)), sql.Identifier(v_schema), sql.Identifier(VALIDATION_TABLE))
     if survey_id:
         q += sql.SQL(" AND survey_schedule_id::text = {}").format(sql.Literal(survey_id))
-    q += sql.SQL(" ORDER BY survey_schedule_id") + (
-        sql.SQL(", {} DESC NULLS LAST").format(sql.Identifier(order)) if order else sql.SQL(""))
     cur.execute(q)
-    return {str(r["survey_schedule_id"]): r for r in _rows(cur)}
+    runs = {}
+    for r in _rows(cur):
+        runs.setdefault(str(r["survey_schedule_id"]), []).append(r)
+    return {sid: combine_validation(rows) for sid, rows in runs.items()}
+
+
+def _json(value):
+    if isinstance(value, str):
+        try:
+            return json.loads(value)
+        except ValueError:
+            return None
+    return value
+
+
+def _run_time(row):
+    return str(row.get("created_at") or row.get("finished_at") or "")
+
+
+def combine_validation(rows):
+    """The survey's verdict from all its validation runs. A run validates a group of slots (file_versions:
+    [{slot_key, report_id, group_code, version_no}], e.g. D1 only, or D2 + D4), so the verdict of a slot is its
+    NEWEST run that covered it (RUNNING runs have no verdict yet and are skipped). The survey is FAILED if any slot's
+    verdict is FAILED, else ERRORED if any is ERRORED, else PASSED.
+    Returns {status, error_count, created_at, slots: {slot_key: {status, version_no, report_id, group_code,
+    created_at, error_count}}, bad_slots: [slot_key]}; runs without file_versions: the newest run decides (as one
+    slot '*'). None when there is no finished run."""
+    done = sorted((r for r in rows if str(r.get("status") or "").strip().upper() not in ("", "RUNNING", "PENDING")),
+                  key=_run_time)
+    if not done:
+        return None
+    slots = {}
+    for r in done:                                        # oldest first: a newer run overwrites the slot
+        status = str(r.get("status")).strip().upper()
+        entries = _json(r.get("file_versions"))
+        entries = [e for e in entries if isinstance(e, dict) and e.get("slot_key")] if isinstance(entries, list) else []
+        for e in entries or [{"slot_key": "*"}]:
+            slots[str(e["slot_key"])] = {"status": status, "version_no": e.get("version_no"),
+                                         "report_id": e.get("report_id"), "group_code": e.get("group_code"),
+                                         "created_at": _run_time(r), "error_count": r.get("error_count")}
+    statuses = {s["status"] for s in slots.values()}
+    status = next((x for x in ("FAILED", "ERRORED", "ERROR") if x in statuses), None) or (
+        "PASSED" if statuses <= {"PASSED"} else sorted(statuses)[0])
+    bad = sorted(k for k, s in slots.items() if s["status"] != "PASSED")
+    bad_runs = {(s["created_at"], s["error_count"]) for k, s in slots.items() if k in bad}
+    errors = sum(int(e or 0) for _, e in bad_runs) if bad else 0
+    return {"status": status, "error_count": errors, "created_at": max(s["created_at"] for s in slots.values()),
+            "slots": slots, "bad_slots": bad}
 
 
 def current_files(cfg: WfmSettings, survey_id):
@@ -195,7 +241,8 @@ def current_files(cfg: WfmSettings, survey_id):
         if not v_schema or not r_schema or "report_id" not in v_cols or "file_storage_path" not in v_cols:
             return None
         cols = [sql.SQL("r.report_type")] + [sql.SQL("v.{}").format(sql.Identifier(c)) for c in
-                ("id", "slot_path", "file_name", "file_storage_path", "version_no", "file_checksum", "upload_kind")
+                ("id", "report_id", "slot_key", "slot_path", "file_name", "file_storage_path", "version_no",
+                 "file_checksum", "upload_kind")
                 if c in v_cols]
         where = [sql.SQL("r.survey_schedule_id::text = {}").format(sql.Literal(str(survey_id)))]
         if "is_latest" in v_cols:
@@ -212,46 +259,49 @@ def current_files(cfg: WfmSettings, survey_id):
         return _rows(cur)
 
 
-def _strings(value):
-    """Every string inside a JSON value (file_versions may be a list, a dict or JSON text)."""
-    if isinstance(value, str):
-        try:
-            parsed = json.loads(value)
-        except ValueError:
-            return {value.strip()}
-        return _strings(parsed) if not isinstance(parsed, str) else {parsed.strip()}
-    if isinstance(value, dict):
-        return set().union(*map(_strings, value.keys()), *map(_strings, value.values())) if value else set()
-    if isinstance(value, (list, tuple)):
-        return set().union(*map(_strings, value)) if value else set()
-    return {str(value)} if value is not None else set()
-
-
 def validation_staleness(validation, files):
-    """'current' / 'stale (N current file version(s) not validated)' / None (cannot tell: no verdict, no
-    file_versions, or none of its values is a version id of the current files)."""
-    if not validation or not files or not validation.get("file_versions"):
+    """'current' / 'stale (D2 COMPARISON_MULTIPLE_PAVEMENT v1 validated, v2 current; ...)' / None (cannot tell).
+    Per validated slot: the verdict's version_no vs the current wfm_report_version row of that slot_key (and
+    report_id); a higher current version = uploaded again after the validation run."""
+    slots = (validation or {}).get("slots") or {}
+    current = {}
+    for f in files or []:
+        if f.get("slot_key") is not None and f.get("version_no") is not None:
+            current.setdefault(str(f["slot_key"]), []).append(f)
+    compared, newer = 0, []
+    for key, s in slots.items():
+        rows = [f for f in current.get(key, []) if not s.get("report_id") or not f.get("report_id")
+                or str(f["report_id"]) == str(s["report_id"])]
+        if not rows or s.get("version_no") is None:
+            continue
+        compared += 1
+        now = max(int(f["version_no"]) for f in rows)
+        if now > int(s["version_no"]):
+            newer.append(f"{s.get('group_code') or ''} {key} v{s['version_no']} validated, v{now} current".strip())
+    if not compared:
         return None
-    seen = _strings(validation["file_versions"])
-    ids = {str(f["id"]) for f in files if f.get("id")}
-    if not ids:
-        return None
-    others = {str(f.get(k)) for f in files for k in ("file_checksum", "file_storage_path") if f.get(k)}
-    if not seen & (ids | others):
-        return None                               # another id scheme: cannot compare
-    new = [f for f in files if str(f.get("id")) not in seen
-           and str(f.get("file_checksum") or "") not in seen and str(f.get("file_storage_path") or "") not in seen]
-    return "current" if not new else f"stale ({len(new)} current file version(s) not validated)"
+    return "current" if not newer else f"stale ({'; '.join(newer[:3])}{' ...' if len(newer) > 3 else ''})"
 
 
 def validation_text(row):
-    """'PASSED (0 errors, 2026-12-01 10:00)' / 'no validation run'."""
+    """'PASSED (12 slots, 2026-12-01 10:00)' / 'FAILED (2 of 9 slots: D4 NSV_CRACKS_DHMS, ...; 12 errors, ...)' /
+    'no validation run'."""
     if not row:
         return "no validation run"
-    errors = row.get("error_count")
     when = str(row.get("created_at") or row.get("finished_at") or "")[:16].replace("T", " ")
-    extra = ", ".join(x for x in (f"{errors} errors" if errors is not None else "", when) if x)
-    return f"{row.get('status')}" + (f" ({extra})" if extra else "")
+    slots, bad = row.get("slots") or {}, row.get("bad_slots") or []
+    head, parts = "", []
+    if bad and slots and "*" not in slots:
+        names = [f"{slots[k].get('group_code') or ''} {k}".strip() for k in bad[:3]]
+        head = f"{len(bad)} of {len(slots)} slots: {', '.join(names)}{' ...' if len(bad) > 3 else ''}"
+    elif slots and "*" not in slots:
+        parts.append(f"{len(slots)} slots")
+    if row.get("error_count") is not None and (bad or not slots):
+        parts.append(f"{row['error_count']} errors")
+    if when:
+        parts.append(when)
+    text = "; ".join(x for x in (head, ", ".join(parts)) if x)
+    return f"{row.get('status')}" + (f" ({text})" if text else "")
 
 
 # =============================================================================

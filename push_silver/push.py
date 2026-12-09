@@ -37,6 +37,7 @@ from sqlalchemy import text
 
 from dhms_push import config
 from dhms_push.compare import compare
+from dhms_push.copy_load import load as copy_load
 from dhms_push.fk_fix import resolve as resolve_foreign_keys
 from dhms_push.id_prefix import prefix_ids
 from dhms_push.prepare import rows_for_insert
@@ -59,6 +60,9 @@ def main() -> int:
     ap.add_argument("--prefix-ids", action="store_true",
                     help="silver built before the phase/cycle id prefix: write the UPC in the id columns as "
                          "{UPC}_P<phase>C<cycle> so both cycles of a UPC can be in the database (dhms_push/id_prefix.py)")
+    ap.add_argument("--copy", action="store_true",
+                    help="write with Postgres COPY instead of INSERT ... VALUES (faster; same rows and values, "
+                         "dhms_push/copy_load.py)")
     a = ap.parse_args()
 
     db = config.load_db_settings(a.db, a.schema)
@@ -159,7 +163,7 @@ def main() -> int:
     if a.apply and blockers:
         status = f"NOT PUSHED: {blockers} blocker(s)"
     elif a.apply:
-        status, push_log = push(engine, db, targets, defs, prepared, survey, a.mode)
+        status, push_log = push(engine, db, targets, defs, prepared, survey, a.mode, a.copy)
     engine.dispose()
 
     pd.DataFrame(summary).to_csv(os.path.join(out, "summary.csv"), index=False)
@@ -177,7 +181,7 @@ def main() -> int:
     return 1 if (blockers or status.startswith("FAILED")) else 0
 
 
-def push(engine, db, targets, defs, prepared, survey, mode):
+def push(engine, db, targets, defs, prepared, survey, mode, use_copy=False):
     """One transaction for every table: deletes (children first), then inserts (parents first).
        After the inserts the survey's rows are counted again in the same transaction."""
     order = [t for t, _, _ in targets if t in prepared]
@@ -196,15 +200,20 @@ def push(engine, db, targets, defs, prepared, survey, mode):
                 print(f"  deleted  {table:28s} {cur.rowcount:8,}")
         for table in order:
             cols, data = rows_for_insert(defs[table], prepared[table])
-            col_sql = ", ".join(f'"{c}"' for c in cols)
-            execute_values(cur, f'INSERT INTO "{db.schema}"."{table}" ({col_sql}) VALUES %s', data,
-                           page_size=config.INSERT_PAGE_SIZE)
+            t1, how = time.time(), "insert"
+            if use_copy:
+                how = copy_load(cur, db.schema, table, cols, data, config.INSERT_PAGE_SIZE)
+            else:
+                col_sql = ", ".join(f'"{c}"' for c in cols)
+                execute_values(cur, f'INSERT INTO "{db.schema}"."{table}" ({col_sql}) VALUES %s', data,
+                               page_size=config.INSERT_PAGE_SIZE)
             log[table]["inserted"] = len(data)
+            log[table]["method"], log[table]["seconds"] = how, round(time.time() - t1, 1)
             scope = scope_sql(table, [c["name"] for c in defs[table].columns], survey, style="psycopg2")
             if scope is not None:
                 cur.execute(f'SELECT count(*) FROM "{db.schema}"."{table}" WHERE {scope[0]}', scope[1])
                 log[table]["survey_rows_after"] = cur.fetchone()[0]
-            print(f"  inserted {table:28s} {len(data):8,}")
+            print(f"  inserted {table:28s} {len(data):8,}  ({how}, {log[table]['seconds']}s)")
         raw.commit()
         return f"PUSHED to {db.name} in {time.time() - t0:.0f}s (one transaction, mode {mode})", list(log.values())
     except Exception as e:

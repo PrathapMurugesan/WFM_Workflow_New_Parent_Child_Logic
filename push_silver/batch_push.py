@@ -80,12 +80,13 @@ def done_keys(patterns):
     return keys
 
 
-def run_push(s, apply, out_dir, log_path, tag):
+def run_push(s, apply, out_dir, log_path, tag, extra=()):
     upc_ = re.sub(r"[-/\s]+", "_", s["upc"]).upper()
     silver = f"{SILVER_ROOT}/Zone={s['zone']}/Phase={s['phase']}/Cycle={s['cycle']}/UPC={upc_}/dlm_kpi_new"
     cmd = [sys.executable, "-u", os.path.join(HERE, "push.py"), "--silver", silver, "--out", out_dir]
     if apply:
         cmd.append("--apply")
+    cmd += list(extra)
     lines = []
     with open(log_path, "w", encoding="utf-8") as log:
         log.write("$ " + " ".join(cmd) + "\n")
@@ -157,6 +158,8 @@ def main():
                                                    "already PUSHED + verified there")
     ap.add_argument("--stop-on-fail", action="store_true", help="stop at the first survey that is not ok")
     ap.add_argument("--out", help="batch folder (default reports/batch_<time>)")
+    ap.add_argument("--prefix-ids", action="store_true", help="pass --prefix-ids to push.py (old silver ids without "
+                                                               "phase/cycle: both cycles of a UPC can be pushed)")
     a = ap.parse_args()
 
     surveys = read_surveys(a.surveys)
@@ -186,7 +189,7 @@ def main():
         print(f"\n{'=' * 100}\n{tag} START {datetime.now():%H:%M:%S}", flush=True)
         t0, start = time.time(), datetime.now()
         try:
-            rc, lines = run_push(s, a.apply, out_dir, log_path, tag)
+            rc, lines = run_push(s, a.apply, out_dir, log_path, tag, ["--prefix-ids"] if a.prefix_ids else [])
             status, b, w, msg = status_of(rc, lines, a.apply)
         except Exception as e:
             status, b, w, msg = "ERROR", None, None, f"{type(e).__name__}: {e}"

@@ -38,6 +38,7 @@ from sqlalchemy import text
 from dhms_push import config
 from dhms_push.compare import compare
 from dhms_push.fk_fix import resolve as resolve_foreign_keys
+from dhms_push.id_prefix import prefix_ids
 from dhms_push.prepare import rows_for_insert
 from dhms_push.project_ids import apply_ids, lookup_ids
 from dhms_push.schema import create_table_sql, read_table_def
@@ -55,6 +56,9 @@ def main() -> int:
                     help="replace (default): delete this survey's rows first; append: insert only")
     ap.add_argument("--apply", action="store_true", help="Really write. Without it: dry run, nothing is written")
     ap.add_argument("--out", help="Report folder (default reports/<time>_<db>_<UPC>)")
+    ap.add_argument("--prefix-ids", action="store_true",
+                    help="silver built before the phase/cycle id prefix: write the UPC in the id columns as "
+                         "{UPC}_P<phase>C<cycle> so both cycles of a UPC can be in the database (dhms_push/id_prefix.py)")
     a = ap.parse_args()
 
     db = config.load_db_settings(a.db, a.schema)
@@ -79,6 +83,10 @@ def main() -> int:
     print(f"{'APPLY' if a.apply else 'DRY RUN'} | database {db.name} | schema {db.schema} | host {db.host} | mode {a.mode}")
     print(f"Silver  {folder}")
     print(f"Survey  UPC {survey['upc']} | phase {survey['phase']} | cycle {survey['cycle']}")
+    if a.prefix_ids:
+        changed = prefix_ids(frames, survey)
+        print(f"Ids     prefixed with P{survey['phase']}C{survey['cycle']}: "
+              + (", ".join(f"{t} {n:,}" for t, n in changed.items()) if changed else "nothing to change (already prefixed)"))
     engine = config.get_engine(db)
     try:
         conn = engine.connect()

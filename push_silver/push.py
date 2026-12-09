@@ -45,6 +45,7 @@ from dhms_push.project_ids import apply_ids, lookup_ids
 from dhms_push.schema import create_table_sql, read_table_def
 from dhms_push.silver import read_silver, silver_folder
 from dhms_push.survey import scope_note, scope_sql, survey_of
+from dhms_push.upc_override import override_upc
 
 
 def main() -> int:
@@ -60,6 +61,9 @@ def main() -> int:
     ap.add_argument("--prefix-ids", action="store_true",
                     help="silver built before the phase/cycle id prefix: write the UPC in the id columns as "
                          "{UPC}_P<phase>C<cycle> so both cycles of a UPC can be in the database (dhms_push/id_prefix.py)")
+    ap.add_argument("--upc", help="push under this UPC instead of the one in the silver (e.g. a combined UPC "
+                                  "N_02017_04002_RJ_N_02017_04003_GJ -> N/02017/04002/RJ); rewrites the UPC columns, "
+                                  "project_id and the id columns (dhms_push/upc_override.py)")
     ap.add_argument("--copy", action="store_true",
                     help="write with Postgres COPY instead of INSERT ... VALUES (faster; same rows and values, "
                          "dhms_push/copy_load.py)")
@@ -80,12 +84,24 @@ def main() -> int:
         print(f"No silver files found in {folder}")
         return 2
     survey = survey_of(frames, folder)
+    upc_note = None
+    if a.upc:
+        if not survey["upc"]:
+            print("--upc given but the silver UPC is unknown")
+            return 2
+        changed = override_upc(frames, survey["upc"], a.upc)
+        upc_note = (f"UPC     {survey['upc']} -> {a.upc} (--upc): "
+                    + (", ".join(f"{t} {n:,}" for t, n in changed.items()) or "nothing changed"))
+        survey = survey_of(frames, folder)
+        survey["upc"] = a.upc
     tag = f"{survey['upc'] or 'UPC'}".replace("/", "_")
     out = a.out or os.path.join("reports", f"{datetime.now():%Y%m%d_%H%M%S}_{db.name}_{tag}")
     os.makedirs(os.path.join(out, "ddl"), exist_ok=True)
 
     print(f"{'APPLY' if a.apply else 'DRY RUN'} | database {db.name} | schema {db.schema} | host {db.host} | mode {a.mode}")
     print(f"Silver  {folder}")
+    if upc_note:
+        print(upc_note)
     print(f"Survey  UPC {survey['upc']} | phase {survey['phase']} | cycle {survey['cycle']}")
     if a.prefix_ids:
         changed = prefix_ids(frames, survey)

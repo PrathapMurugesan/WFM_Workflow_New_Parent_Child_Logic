@@ -5,7 +5,8 @@
     python batch_push.py --surveys surveys.txt --apply --skip-done reports/batch_*/results.csv
 
 surveys.txt: one survey per line, "zone phase cycle upc" separated by tabs, commas or spaces
-(e.g. "B	1	1	N/01001/06001/GJ"); a header line and lines starting with # are ignored.
+(e.g. "B	1	1	N/01001/06001/GJ"); columns before them are ignored (e.g. a row number: "15	B	1	1	N/…"),
+so are a header line and lines starting with #.
 
 Per survey:
   1. push.py --silver s3://…/Silver/Zone=<z>/Phase=<p>/Cycle=<c>/UPC=<UPC_>/dlm_kpi_new [--apply]
@@ -50,9 +51,10 @@ def read_surveys(path):
     out = []
     for line in open(path, encoding="utf-8"):
         parts = [p for p in re.split(r"[\t,; ]+", line.strip()) if p]
-        if len(parts) < 4 or line.lstrip().startswith("#") or parts[0].lower() == "zone":
-            continue
-        z, p, c, u = parts[:4]
+        at = next((i for i, x in enumerate(parts) if "/" in x or x.upper().startswith("N_")), None)
+        if line.lstrip().startswith("#") or at is None or at < 3:
+            continue                                       # header / comment / no zone phase cycle before a UPC
+        z, p, c, u = parts[at - 3:at + 1]                  # columns before them (e.g. a row number) are ignored
         out.append({"zone": z.upper(), "phase": re.sub(r"\D", "", p), "cycle": re.sub(r"\D", "", c),
                     "upc": u.strip()})
     seen, uniq = set(), []

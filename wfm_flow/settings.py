@@ -33,7 +33,7 @@ DEFAULTS = {
     "WFM_DB_NAME": "",
     "WFM_DB_SCHEMA": "",
     # a survey is processed when wfm_survey_schedule.current_status is one of these (comma separated)
-    "WFM_FINAL_STATUSES": "Survey Final Approved,Interim Approved",
+    "WFM_FINAL_STATUSES": "Survey Final Approved,Survey Interim Approved",
     # ... AND these wfm_report types must each have current_status REPORT_APPROVED (newest row per type; comma
     # separated; empty = the survey status alone decides)
     "WFM_REQUIRED_REPORTS": "D1,D2,D3,D4",

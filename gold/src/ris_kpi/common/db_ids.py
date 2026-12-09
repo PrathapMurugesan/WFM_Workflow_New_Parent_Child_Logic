@@ -59,7 +59,7 @@ def survey_source_lookup(master_survey_system, id_col):
 
 # survey_id for one upc + phase + cycle with several survey_schedule_ids (SURVEY_ID_FALLBACK=True): the
 # wfm_survey_schedule row (id = survey_schedule_id, same upc) with the first current_status of this list
-SURVEY_STATUS_PRIORITY = ["Survey Final Approved", "Interim Approved", "Validation in Progress"]
+SURVEY_STATUS_PRIORITY = ["Survey Final Approved", "Survey Interim Approved", "Validation in Progress"]
 SURVEY_ID_KEYS = ["_upc", "_phase", "_cycle"]
 
 

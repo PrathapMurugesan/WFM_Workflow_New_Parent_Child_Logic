@@ -55,8 +55,10 @@ def read_surveys(path):
         if line.lstrip().startswith("#") or at is None or at < 3:
             continue                                       # header / comment / no zone phase cycle before a UPC
         z, p, c, u = parts[at - 3:at + 1]                  # columns before them (e.g. a row number) are ignored
+        nxt = parts[at + 1].strip() if len(parts) > at + 1 else ""
+        su = nxt if ("/" in nxt or nxt.upper().startswith("N_")) and key_of(nxt, 0, 0) != key_of(u, 0, 0) else ""
         out.append({"zone": z.upper(), "phase": re.sub(r"\D", "", p), "cycle": re.sub(r"\D", "", c),
-                    "upc": u.strip()})
+                    "upc": u.strip(), "survey_upc": su})    # survey_upc: the silver is under another UPC
     seen, uniq = set(), []
     for s in out:                                          # same survey twice → once
         k = (s["upc"].upper(), s["phase"], s["cycle"])
@@ -80,16 +82,52 @@ def done_keys(patterns):
     return keys
 
 
+def _s3_folders(prefix):
+    """UPC=… folder names directly under an s3:// prefix (empty list when not on S3 or nothing there)."""
+    if not prefix.startswith("s3://"):
+        return []
+    import boto3
+    bucket, key = prefix[len("s3://"):].split("/", 1)
+    names, pg = [], boto3.client("s3").get_paginator("list_objects_v2")
+    for page in pg.paginate(Bucket=bucket, Prefix=key.rstrip("/") + "/", Delimiter="/"):
+        names += [c["Prefix"].rstrip("/").rsplit("/", 1)[-1] for c in page.get("CommonPrefixes", [])]
+    return names
+
+
+def silver_of(s):
+    """(silver dlm_kpi_new folder, notes). The survey UPC column (e.g. N/01007/01001/DL-RCW) names the folder
+       when given; the folder name is matched ignoring case and - / _ ."""
+    cyc = f"{SILVER_ROOT}/Zone={s['zone']}/Phase={s['phase']}/Cycle={s['cycle']}"
+    src = s.get("survey_upc") or s["upc"]
+    default = "UPC=" + re.sub(r"[-/\s]+", "_", src).upper()
+    notes = []
+    try:
+        names = _s3_folders(cyc)
+    except Exception as e:                                  # listing is only a help: fall back to the default
+        names, notes = [], [f"could not list {cyc}: {e}"]
+    want = key_of(src, 0, 0)[0]
+    hit = next((n for n in names if key_of(n[4:], 0, 0)[0] == want), None)
+    if names and not hit:
+        near = [n for n in names if key_of(s["upc"], 0, 0)[0] in key_of(n, 0, 0)[0]]
+        notes.append(f"no folder {default} under {cyc}" + (f"; folders with this UPC: {', '.join(near)}" if near else ""))
+    return f"{cyc}/{hit or default}/dlm_kpi_new", notes
+
+
 def run_push(s, apply, out_dir, log_path, tag, extra=()):
-    upc_ = re.sub(r"[-/\s]+", "_", s["upc"]).upper()
-    silver = f"{SILVER_ROOT}/Zone={s['zone']}/Phase={s['phase']}/Cycle={s['cycle']}/UPC={upc_}/dlm_kpi_new"
+    silver, notes = silver_of(s)
     cmd = [sys.executable, "-u", os.path.join(HERE, "push.py"), "--silver", silver, "--out", out_dir]
+    if s.get("survey_upc"):
+        cmd += ["--upc", s["upc"]]                         # silver of the survey UPC, pushed under the master UPC
     if apply:
         cmd.append("--apply")
     cmd += list(extra)
-    lines = []
+    lines = [f"NOTE {n}" for n in notes]
+    for ln in lines:
+        print(f"{tag} {ln}", flush=True)
     with open(log_path, "w", encoding="utf-8") as log:
         log.write("$ " + " ".join(cmd) + "\n")
+        for ln in lines:
+            log.write(ln + "\n")
         p = subprocess.Popen(cmd, cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
         for line in p.stdout:
             line = line.rstrip("\n")
@@ -108,7 +146,7 @@ def status_of(rc, lines, apply):
     b, w = (int(m.group(1)), int(m.group(2))) if m else (None, None)
     pick = lambda pat: next((ln.strip() for ln in lines if re.search(pat, ln)), "")
     if "No silver files found" in txt:
-        return "NO_SILVER", b, w, pick("No silver files found")
+        return "NO_SILVER", b, w, pick(r"^NOTE no folder") or pick("No silver files found")
     if "Could not connect" in txt:
         return "NO_CONNECTION", b, w, pick("Could not connect")
     if re.search(r"^PUSHED to ", txt, re.M):

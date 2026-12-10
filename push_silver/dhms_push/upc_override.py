@@ -22,8 +22,11 @@ def slash(upc: str) -> str:
 
 def override_upc(frames: dict, old: str, new: str) -> dict:
     """{table: cells changed}. Changes the frames in place."""
-    pairs = [(upc_underscore(old), upc_underscore(new)), (slash(old), slash(new))]
-    pats = [(re.compile(rf"(?<![A-Za-z0-9]){re.escape(o)}(?![A-Za-z0-9])"), n) for o, n in pairs]
+    raw = str(old).strip()
+    forms = {upc_underscore(old), slash(old), raw, raw.replace("/", "_"), raw.replace("_", "/")}
+    pairs = sorted(((o, slash(new) if "/" in o else upc_underscore(new)) for o in forms if o),
+                   key=lambda t: -len(t[0]))               # longest first: the full survey UPC before parts of it
+    pats = [(re.compile(rf"(?<![A-Za-z0-9]){re.escape(o)}(?![A-Za-z0-9-])"), n) for o, n in pairs]
     changed = {}
     for table, df in frames.items():
         if df is None or df.empty:

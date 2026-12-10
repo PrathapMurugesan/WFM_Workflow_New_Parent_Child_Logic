@@ -1,6 +1,7 @@
 """Push the silver tables of MANY surveys, one after another (push.py per survey), and check every push.
 
     python batch_push.py --surveys surveys.txt                  # dry run of every survey (nothing written)
+    python batch_push.py --surveys surveys.txt --jobs 4         # dry run, 4 surveys at a time (dry run only)
     python batch_push.py --surveys surveys.txt --apply          # push
     python batch_push.py --surveys surveys.txt --apply --skip-done reports/batch_*/results.csv
 
@@ -31,7 +32,9 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
 import pandas as pd
@@ -199,7 +202,13 @@ def main():
     ap.add_argument("--prefix-ids", action="store_true", help="pass --prefix-ids to push.py (old silver ids without "
                                                                "phase/cycle: both cycles of a UPC can be pushed)")
     ap.add_argument("--copy", action="store_true", help="pass --copy to push.py (Postgres COPY, faster writes)")
+    ap.add_argument("--jobs", type=int, default=1, help="dry run only: run this many surveys at the same time "
+                                                       "(read-only, so they do not affect each other)")
     a = ap.parse_args()
+    if a.jobs > 1 and a.apply:
+        print("--jobs is for dry runs only: pushes run one after another (geometry_parent: the last push of a UPC "
+              "wins, so the order matters)")
+        return 2
 
     surveys = read_surveys(a.surveys)
     skip = done_keys(a.skip_done)
@@ -207,8 +216,7 @@ def main():
     batch = a.out or os.path.join(HERE, "reports", f"batch_{datetime.now():%Y%m%d_%H%M%S}{'' if a.apply else '_dry'}")
     os.makedirs(batch, exist_ok=True)
     db = config.load_db_settings()
-    engine = None                                         # created at the first check (after a push)
-    print(f"{'APPLY' if a.apply else 'DRY RUN'} | {db.name} @ {db.host} | schema {db.schema}\n"
+    print(f"{'APPLY' if a.apply else 'DRY RUN'}{f' | {a.jobs} at a time' if a.jobs > 1 else ''} | {db.name} @ {db.host} | schema {db.schema}\n"
           f"surveys in file {len(surveys)} | skipped (already done) {len(surveys) - len(todo)} | to run {len(todo)}\n"
           f"batch folder {batch}\n", flush=True)
 
@@ -220,7 +228,11 @@ def main():
         csv.DictWriter(f, tab_cols).writeheader()
 
     t_all, results = time.time(), []
-    for i, s in enumerate(todo, 1):
+    lock, state = threading.Lock(), {"engine": None, "stop": False}
+
+    def one(i, s):
+        if state["stop"]:
+            return
         upc_ = re.sub(r"[-/\s]+", "_", s["upc"]).upper()
         name = f"{upc_}_P{s['phase']}_C{s['cycle']}"
         tag = f"[{i}/{len(todo)} {s['upc']} P{s['phase']} C{s['cycle']}]"
@@ -236,8 +248,9 @@ def main():
         tabs, verified = [], ""
         if status == "PUSHED":
             try:
-                engine = engine or config.get_engine(db)
-                tabs = verify(engine, db.schema, s, out_dir)
+                with lock:
+                    state["engine"] = state["engine"] or config.get_engine(db)
+                tabs = verify(state["engine"], db.schema, s, out_dir)
                 verified = "yes" if tabs and all(r["match"] == "yes" for r in tabs) else "NO"
             except Exception as e:
                 verified, msg = "NO", f"{msg} | verify failed: {type(e).__name__}: {e}"
@@ -249,23 +262,40 @@ def main():
              "db_rows": sum(t["db_rows"] or 0 for t in tabs) if tabs else "",
              "mismatch_tables": ";".join(t["table"] for t in tabs if t["match"] != "yes"),
              "message": msg, "report": os.path.join(out_dir, "report.md"), "log": log_path}
-        results.append(r)
-        with open(res_f, "a", newline="", encoding="utf-8") as f:
-            csv.DictWriter(f, RESULT_COLS).writerow(r)
-        with open(tab_f, "a", newline="", encoding="utf-8") as f:
-            w_ = csv.DictWriter(f, tab_cols)
+        with lock:
+            results.append(r)
+            with open(res_f, "a", newline="", encoding="utf-8") as f:
+                csv.DictWriter(f, RESULT_COLS).writerow(r)
+            with open(tab_f, "a", newline="", encoding="utf-8") as f:
+                w_ = csv.DictWriter(f, tab_cols)
+                for t in tabs:
+                    w_.writerow({"upc": s["upc"], "phase": s["phase"], "cycle": s["cycle"], **t})
             for t in tabs:
-                w_.writerow({"upc": s["upc"], "phase": s["phase"], "cycle": s["cycle"], **t})
-        for t in tabs:
-            print(f"{tag} CHECK {t['table']:28s} silver {t['silver_rows']:>8,} | inserted "
-                  f"{(t['inserted'] if t['inserted'] is not None else 0):>8,} | in db "
-                  f"{(t['db_rows'] if t['db_rows'] is not None else 0):>8,} | {t['match']}"
-                  + (f"  ({t['note']})" if t["note"] else ""), flush=True)
-        print(f"{tag} END {status}{' verified ' + verified if verified else ''} | {sec}s | {msg}", flush=True)
-        ok = status == "DRY_OK" or (status == "PUSHED" and verified == "yes")
-        if a.stop_on_fail and not ok:
-            print(f"\nstopping: {tag} is {status}", flush=True)
-            break
+                print(f"{tag} CHECK {t['table']:28s} silver {t['silver_rows']:>8,} | inserted "
+                      f"{(t['inserted'] if t['inserted'] is not None else 0):>8,} | in db "
+                      f"{(t['db_rows'] if t['db_rows'] is not None else 0):>8,} | {t['match']}"
+                      + (f"  ({t['note']})" if t["note"] else ""), flush=True)
+            print(f"{tag} END {status}{' verified ' + verified if verified else ''} | {sec}s | {msg} "
+                  f"| done {len(results)}/{len(todo)}", flush=True)
+            ok = status == "DRY_OK" or (status == "PUSHED" and verified == "yes")
+            if a.stop_on_fail and not ok and not state["stop"]:
+                print(f"\nstopping: {tag} is {status}", flush=True)
+                state["stop"] = True
+
+    if a.jobs > 1:
+        with ThreadPoolExecutor(max_workers=a.jobs) as ex:
+            list(ex.map(lambda t: one(*t), enumerate(todo, 1)))
+        results.sort(key=lambda r: r["n"])                  # results.csv in list order, not finish order
+        with open(res_f, "w", newline="", encoding="utf-8") as f:
+            wr = csv.DictWriter(f, RESULT_COLS)
+            wr.writeheader()
+            wr.writerows(results)
+    else:
+        for i, s in enumerate(todo, 1):
+            one(i, s)
+            if state["stop"]:
+                break
+    engine = state["engine"]
     if engine is not None:
         engine.dispose()
 

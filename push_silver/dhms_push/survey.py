@@ -47,9 +47,50 @@ def upc_underscore(upc) -> str:
     return re.sub(r"[-/\s]+", "_", str(upc).strip()).upper()
 
 
-def scope_sql(table: str, db_columns: list, survey: dict, style: str = "sqlalchemy"):
+def scope_column(table: str, db_columns: list):
+    """The column scope_sql finds the survey's rows by: the UPC column, or the SCOPE_BY_COLUMN column, or None."""
+    ucol = next((c for c in config.UPC_COLUMNS if c in db_columns), None)
+    if ucol:
+        return ucol
+    rule = config.SCOPE_BY_COLUMN.get(table)
+    return rule[0] if rule and rule[0] in db_columns else None
+
+
+def scope_values(conn, schema: str, table: str, db_columns: list, frame=None):
+    """Every distinct value of the scope column in the table (+ the values of `frame`, the rows about to be
+       inserted), read with a loose index scan: one index probe per distinct value, so it costs milliseconds
+       even on tables of millions of rows. None when the column has no plain btree index (scope_sql then
+       falls back to the regex condition, which reads the whole table)."""
+    from sqlalchemy import text
+
+    col = scope_column(table, db_columns)
+    if col is None:
+        return None
+    fq = f'"{schema}"."{table}"'
+    has_index = conn.execute(text("""
+        SELECT 1 FROM pg_index i
+        JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
+        JOIN pg_class ic ON ic.oid = i.indexrelid JOIN pg_am am ON am.oid = ic.relam
+        WHERE i.indrelid = CAST(:t AS regclass) AND a.attname = :c AND am.amname = 'btree'
+          AND i.indpred IS NULL AND i.indisvalid LIMIT 1"""), {"t": fq, "c": col}).scalar()
+    if not has_index:
+        return None
+    vals = {r[0] for r in conn.execute(text(f"""
+        WITH RECURSIVE u(v) AS (
+            (SELECT "{col}" FROM {fq} WHERE "{col}" IS NOT NULL ORDER BY "{col}" LIMIT 1)
+            UNION ALL
+            SELECT (SELECT "{col}" FROM {fq} WHERE "{col}" > u.v ORDER BY "{col}" LIMIT 1) FROM u WHERE u.v IS NOT NULL)
+        SELECT v::text FROM u WHERE v IS NOT NULL"""))}
+    if frame is not None and col in frame:
+        vals |= {str(v) for v in frame[col].dropna().unique()}
+    return sorted(vals)
+
+
+def scope_sql(table: str, db_columns: list, survey: dict, style: str = "sqlalchemy", values=None):
     """(SQL condition, params) matching this survey's rows in a table, or None when the table has no UPC column.
        UPC compared without case / separators; phase and cycle as numbers in text, when the table has them.
+       values = scope_values(...): the matching values are picked here and the condition becomes
+       column = ANY(values), which uses the index (same rows as the regex condition, which reads the whole table).
        style 'sqlalchemy' → :name placeholders, 'psycopg2' → %(name)s."""
     ph = (lambda n: f":{n}") if style == "sqlalchemy" else (lambda n: f"%({n})s")
     ucol = next((c for c in config.UPC_COLUMNS if c in db_columns), None)
@@ -63,10 +104,18 @@ def scope_sql(table: str, db_columns: list, survey: dict, style: str = "sqlalche
                     return "[0-9]+"
             value = rule[1].format(upc=upc_underscore(survey["upc"]), phase=n(survey.get("phase")),
                                    cycle=n(survey.get("cycle")))
+            if values is not None:
+                hit = [v for v in values if re.search(value, v)]
+                return f'"{rule[0]}" = ANY({ph("scope_values")})', {"scope_values": hit}
             return f'"{rule[0]}"::text ~ {ph("scope_value")}', {"scope_value": value}
         return None
-    parts = [f"regexp_replace(lower(\"{ucol}\"::text), '[^0-9a-z]', '', 'g') = {ph('upc_key')}"]
-    params = {"upc_key": upc_key(survey["upc"])}
+    if values is not None:
+        key = upc_key(survey["upc"])
+        parts = [f'"{ucol}" = ANY({ph("scope_values")})']
+        params = {"scope_values": [v for v in values if upc_key(v) == key]}
+    else:
+        parts = [f"regexp_replace(lower(\"{ucol}\"::text), '[^0-9a-z]', '', 'g') = {ph('upc_key')}"]
+        params = {"upc_key": upc_key(survey["upc"])}
     for c in config.SURVEY_COLUMNS:
         if c in db_columns and survey.get(c) is not None:
             parts.append(f"regexp_replace(\"{c}\"::text, '[^0-9]', '', 'g') = {ph(c)}")

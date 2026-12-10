@@ -44,7 +44,7 @@ from dhms_push.prepare import rows_for_insert
 from dhms_push.project_ids import apply_ids, lookup_ids
 from dhms_push.schema import create_table_sql, read_table_def
 from dhms_push.silver import read_silver, silver_folder
-from dhms_push.survey import scope_note, scope_sql, survey_of
+from dhms_push.survey import scope_note, scope_sql, scope_values, survey_of
 from dhms_push.upc_override import override_upc
 from dhms_push.fit_text import fit_frame
 
@@ -133,7 +133,7 @@ def main() -> int:
                         "issue": f"project id not available: {m}"} for m in ids["missing"]]
         all_issues += run_issues
 
-        filled, scopes = {}, {}
+        filled, scopes, svals, slow = {}, {}, {}, []
         for table, name, group in targets:                  # 1) definitions, ids, scopes of every table
             t = read_table_def(conn, db.schema, table)
             defs[table] = t
@@ -149,7 +149,16 @@ def main() -> int:
                 all_issues += fit_issues
                 for i in fit_issues:
                     print(f"  {table:28s} {i['column']}: {i['rows']:,} row(s) {i['issue']}")
-            scopes[table] = scope_sql(table, [c["name"] for c in t.columns], survey) if t.exists else None
+            if t.exists:                                    # scope via the index (see survey.scope_values)
+                tcols = [c["name"] for c in t.columns]
+                svals[table] = scope_values(conn, db.schema, table, tcols, prepared.get(table))
+                if svals[table] is None and scope_sql(table, tcols, survey) is not None:
+                    slow.append(table)
+                scopes[table] = scope_sql(table, tcols, survey, values=svals[table])
+            else:
+                scopes[table] = None
+        print("Scope   rows of the survey found via the index" +
+              (f"; NO index, whole table read: {', '.join(slow)}" if slow else " in every table"))
         fk_issues = resolve_foreign_keys(conn, db.schema, defs, prepared, scopes, a.mode)   # 2) foreign keys
 
         for table, name, group in targets:                  # 3) check every table
@@ -189,7 +198,7 @@ def main() -> int:
     if a.apply and blockers:
         status = f"NOT PUSHED: {blockers} blocker(s)"
     elif a.apply:
-        status, push_log = push(engine, db, targets, defs, prepared, survey, a.mode, a.copy)
+        status, push_log = push(engine, db, targets, defs, prepared, survey, a.mode, a.copy, svals)
     engine.dispose()
 
     pd.DataFrame(summary).to_csv(os.path.join(out, "summary.csv"), index=False)
@@ -207,7 +216,7 @@ def main() -> int:
     return 1 if (blockers or status.startswith("FAILED")) else 0
 
 
-def push(engine, db, targets, defs, prepared, survey, mode, use_copy=False):
+def push(engine, db, targets, defs, prepared, survey, mode, use_copy=False, svals=None):
     """One transaction for every table: deletes (children first), then inserts (parents first).
        After the inserts the survey's rows are counted again in the same transaction."""
     order = [t for t, _, _ in targets if t in prepared]
@@ -218,7 +227,8 @@ def push(engine, db, targets, defs, prepared, survey, mode, use_copy=False):
         cur = raw.cursor()
         if mode == "replace":
             for table in reversed(order):
-                scope = scope_sql(table, [c["name"] for c in defs[table].columns], survey, style="psycopg2")
+                scope = scope_sql(table, [c["name"] for c in defs[table].columns], survey, style="psycopg2",
+                              values=(svals or {}).get(table))
                 if scope is None:
                     continue
                 cur.execute(f'DELETE FROM "{db.schema}"."{table}" WHERE {scope[0]}', scope[1])
@@ -235,7 +245,8 @@ def push(engine, db, targets, defs, prepared, survey, mode, use_copy=False):
                                page_size=config.INSERT_PAGE_SIZE)
             log[table]["inserted"] = len(data)
             log[table]["method"], log[table]["seconds"] = how, round(time.time() - t1, 1)
-            scope = scope_sql(table, [c["name"] for c in defs[table].columns], survey, style="psycopg2")
+            scope = scope_sql(table, [c["name"] for c in defs[table].columns], survey, style="psycopg2",
+                              values=(svals or {}).get(table))
             if scope is not None:
                 cur.execute(f'SELECT count(*) FROM "{db.schema}"."{table}" WHERE {scope[0]}', scope[1])
                 log[table]["survey_rows_after"] = cur.fetchone()[0]

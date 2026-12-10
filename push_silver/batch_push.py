@@ -41,7 +41,7 @@ import pandas as pd
 from sqlalchemy import text
 
 from dhms_push import config
-from dhms_push.survey import scope_sql
+from dhms_push.survey import scope_sql, scope_values
 
 SILVER_ROOT = os.getenv("SILVER_ROOT", "s3://dhms-new-stgae/DHMS/NSV/Silver")
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -188,7 +188,7 @@ def verify(engine, schema, s, out_dir):
             cols = [c for (c,) in conn.execute(text(
                 "SELECT column_name FROM information_schema.columns WHERE table_schema = :s AND table_name = :t"),
                 {"s": schema, "t": t})]
-            sc = scope_sql(t, cols, survey) if cols else None
+            sc = scope_sql(t, cols, survey, values=scope_values(conn, schema, t, cols)) if cols else None
             db = conn.execute(text(f'SELECT count(*) FROM "{schema}"."{t}" WHERE {sc[0]}'), sc[1]).scalar() \
                 if sc else None
             note = "" if any(c in cols for c in config.SURVEY_COLUMNS) or t in config.SCOPE_BY_COLUMN \

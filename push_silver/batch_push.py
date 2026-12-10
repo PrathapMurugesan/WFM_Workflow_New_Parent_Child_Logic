@@ -210,6 +210,7 @@ def main():
     ap.add_argument("--prefix-ids", action="store_true", help="pass --prefix-ids to push.py (old silver ids without "
                                                                "phase/cycle: both cycles of a UPC can be pushed)")
     ap.add_argument("--copy", action="store_true", help="pass --copy to push.py (Postgres COPY, faster writes)")
+    ap.add_argument("--fit-text", default="", help="pass --fit-text COLS to push.py (e.g. image_name)")
     ap.add_argument("--jobs", type=int, default=1, help="dry run only: run this many surveys at the same time "
                                                        "(read-only, so they do not affect each other)")
     a = ap.parse_args()
@@ -248,7 +249,8 @@ def main():
         print(f"\n{'=' * 100}\n{tag} START {datetime.now():%H:%M:%S}", flush=True)
         t0, start = time.time(), datetime.now()
         try:
-            extra = (["--prefix-ids"] if a.prefix_ids else []) + (["--copy"] if a.copy else [])
+            extra = ((["--prefix-ids"] if a.prefix_ids else []) + (["--copy"] if a.copy else [])
+                     + (["--fit-text", a.fit_text] if a.fit_text else []))
             rc, lines = run_push(s, a.apply, out_dir, log_path, tag, extra)
             status, b, w, msg = status_of(rc, lines, a.apply)
         except Exception as e:

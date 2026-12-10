@@ -46,6 +46,7 @@ from dhms_push.schema import create_table_sql, read_table_def
 from dhms_push.silver import read_silver, silver_folder
 from dhms_push.survey import scope_note, scope_sql, survey_of
 from dhms_push.upc_override import override_upc
+from dhms_push.fit_text import fit_frame
 
 
 def main() -> int:
@@ -64,6 +65,9 @@ def main() -> int:
     ap.add_argument("--upc", help="push under this UPC instead of the one in the silver (e.g. a combined UPC "
                                   "N_02017_04002_RJ_N_02017_04003_GJ -> N/02017/04002/RJ); rewrites the UPC columns, "
                                   "project_id and the id columns (dhms_push/upc_override.py)")
+    ap.add_argument("--fit-text", default="", help="comma-separated columns (e.g. image_name) whose list-like "
+                                                   "text may be shortened to fit varchar(n): repeated names removed, "
+                                                   "then whole names kept up to n (WARNING; dhms_push/fit_text.py)")
     ap.add_argument("--copy", action="store_true",
                     help="write with Postgres COPY instead of INSERT ... VALUES (faster; same rows and values, "
                          "dhms_push/copy_load.py)")
@@ -139,6 +143,12 @@ def main() -> int:
             if frames[table] is not None and t.exists:
                 prepared[table], filled[table] = apply_ids(table, frames[table], [c["name"] for c in t.columns],
                                                            ids["ids"])
+            if a.fit_text and table in prepared:
+                prepared[table], fit_issues = fit_frame(table, prepared[table], t,
+                                                        [x.strip() for x in a.fit_text.split(",") if x.strip()])
+                all_issues += fit_issues
+                for i in fit_issues:
+                    print(f"  {table:28s} {i['column']}: {i['rows']:,} row(s) {i['issue']}")
             scopes[table] = scope_sql(table, [c["name"] for c in t.columns], survey) if t.exists else None
         fk_issues = resolve_foreign_keys(conn, db.schema, defs, prepared, scopes, a.mode)   # 2) foreign keys
 

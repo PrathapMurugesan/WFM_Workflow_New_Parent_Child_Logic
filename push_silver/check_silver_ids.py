@@ -10,6 +10,8 @@ Verdict per survey:
   SILVER_NO_TAG    silver keys only match after the _P<p>C<c> tag is added -> silver in S3 is older than prod
   NO_REFERENCES    the database has breached rows but udm_defect_reference has none for this survey
   MISMATCH         neither form matches - look at the sample keys
+  + REFS_MISSING   added when a table has fewer references than breached silver rows (e.g. pothole 0/310): DHMS did
+                   not create references for those defects (not a silver id problem)
 
     python check_silver_ids.py --surveys surveys/gandhinagar_13.txt [--out reports/gandhinagar_ids.csv]
 Nothing is written to the database (READ ONLY session). udm_defect_reference is read once for all UPCs.
@@ -116,6 +118,10 @@ def main():
                 v = "SILVER_NO_TAG"
             else:
                 v = f"MISMATCH (as-is {s_as}/{s_refs}, after tag {s_pre}/{s_refs})"
+            short = [f"{r['table'].replace('master_', '')} {r['refs']}/{r['silver_breached']}"
+                     for r in rows[-len(STATUS):] if (r["silver_breached"] or 0) > r["refs"]]
+            if short and v != "NO_REFERENCES":
+                v += f" + REFS_MISSING ({', '.join(short)} refs/breached)"
             verdicts.append((upc, ph, cy, v))
             print(f"   => {v}\n", flush=True)
 

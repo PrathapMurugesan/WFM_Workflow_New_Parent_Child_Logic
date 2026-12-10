@@ -41,7 +41,7 @@ import pandas as pd
 from sqlalchemy import text
 
 from dhms_push import config
-from dhms_push.survey import scope_sql, scope_values
+from dhms_push.survey import parent_ids_in_db, scope_sql, scope_values
 
 SILVER_ROOT = os.getenv("SILVER_ROOT", "s3://dhms-new-stgae/DHMS/NSV/Silver")
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -179,6 +179,7 @@ def verify(engine, schema, s, out_dir):
     survey = {"upc": s["upc"], "phase": s["phase"], "cycle": s["cycle"]}
     rows = []
     with engine.connect() as conn:
+        survey["parent_ids"] = {t: parent_ids_in_db(conn, schema, t, survey) for t in config.SCOPE_PARENT}
         for _, r in summ.iterrows():
             t = r["table"]
             silver = None if pd.isna(r["silver_rows"]) else int(r["silver_rows"])

@@ -60,6 +60,11 @@ SURVEY_COLUMNS = ["phase", "cycle"]
 # expression, so the older forms of the same survey are replaced too: '<UPC>_P<phase>_C<cycle>_geometry_parent'
 # (earlier silver) and '<UPC>_geometry_parent' (before the phase / cycle prefix).
 SCOPE_BY_COLUMN = {"geometry_child": ("parent_id", "^{upc}(_P{phase}_?C{cycle})?_geometry_parent$")}
+# Multi-stretch surveys (several Survey_UPCs for one UPC) have one geometry_parent row per stretch, with the
+# stretch's own UPC in the id ('N_03010_04003_MP_P2C1_geometry_parent'), so the rule above misses them. The
+# survey's geometry_child rows are therefore also those whose parent_id is one of the survey's geometry_parent
+# ids: the ids pushed (push.py) or, for the check after the push, the ids in the table (batch_push.py verify).
+SCOPE_PARENT = {"geometry_child": ("geometry_parent", "id")}
 
 # Foreign keys: a value whose referenced row is neither in the database nor inserted by this push is set to NULL
 # when the column allows NULL (WARNING in the report), e.g. master_rutting_child_10m.parent_id ->

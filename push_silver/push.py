@@ -149,6 +149,9 @@ def main() -> int:
                 all_issues += fit_issues
                 for i in fit_issues:
                     print(f"  {table:28s} {i['column']}: {i['rows']:,} row(s) {i['issue']}")
+            for child, (ptable, pcol) in config.SCOPE_PARENT.items():   # multi-stretch: the survey's own parent ids
+                if table == ptable and table in prepared and pcol in prepared[table]:
+                    survey.setdefault("parent_ids", {})[child] = set(prepared[table][pcol].dropna().astype(str))
             if t.exists:                                    # scope via the index (see survey.scope_values)
                 tcols = [c["name"] for c in t.columns]
                 svals[table] = scope_values(conn, db.schema, table, tcols, prepared.get(table))

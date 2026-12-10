@@ -1,0 +1,3 @@
+# N/02017/04002/RJ: silver in the combined folder (pushed with push.py --upc)
+B	1	1	N/02017/04002/RJ	N_02017_04002_RJ_N_02017_04003_GJ
+B	1	2	N/02017/04002/RJ	N_02017_04002_RJ_N_02017_04003_GJ

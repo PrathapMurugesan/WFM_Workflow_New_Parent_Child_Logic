@@ -28,6 +28,8 @@ from batch_push import read_surveys, silver_of
 from dhms_push import config
 from dhms_push.id_prefix import prefix_ids
 from dhms_push.silver import read_silver
+from dhms_push.survey import survey_of
+from dhms_push.upc_override import override_upc
 
 # db / silver table, silver key matched to udm_defect_reference.defect_id, collections (gold ris_view config)
 STATUS = [
@@ -79,10 +81,18 @@ def main():
             upc, ph, cy = s["upc"], s["phase"], s["cycle"]
             ukey = re.sub(r"[-/\s]+", "_", upc).upper()
             cyc_re = re.compile(rf"^{re.escape(ukey)}_P{ph}_?C{cy}(_|$)")
-            folder, _ = silver_of(s)
-            frames = {t: read_silver(folder, t)[0] for t, _, _ in STATUS}
             if s.get("survey_upc"):
-                print(f"  note: silver under survey UPC {s['survey_upc']} - keys compared as they are")
+                # silver of another (e.g. combined) survey UPC, pushed with push.py --upc: read THAT folder and
+                # write its UPC as this UPC in the id columns, the same way the push did (upc_override.py)
+                su = s["survey_upc"].split(";")[0]
+                folder, _ = silver_of({**s, "upc": su, "survey_upc": ""})
+                frames = {t: read_silver(folder, t)[0] for t, _, _ in STATUS}
+                old = survey_of(frames, folder)["upc"] or su
+                override_upc(frames, old, upc)
+                print(f"  note: silver of survey UPC {su}, ids read as {upc} (like push.py --upc)")
+            else:
+                folder, _ = silver_of(s)
+                frames = {t: read_silver(folder, t)[0] for t, _, _ in STATUS}
             tagged = copy.deepcopy(frames)
             prefix_ids(tagged, {"upc": upc, "phase": ph, "cycle": cy})
             print(f"[{i}/{len(surveys)}] {upc} P{ph}C{cy}  silver {folder}")

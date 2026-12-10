@@ -44,7 +44,7 @@ SILVER_ROOT = os.getenv("SILVER_ROOT", "s3://dhms-new-stgae/DHMS/NSV/Silver")
 HERE = os.path.dirname(os.path.abspath(__file__))
 RESULT_COLS = ["n", "zone", "phase", "cycle", "upc", "status", "verified", "start", "end", "seconds",
                "blockers", "warnings", "silver_rows", "inserted", "db_rows", "mismatch_tables", "message",
-               "report", "log"]
+               "report", "log", "survey_upc"]   # survey_upc last: status stays column 6
 
 
 def read_surveys(path):

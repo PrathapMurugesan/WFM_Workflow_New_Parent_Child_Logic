@@ -10,6 +10,9 @@ surveys.txt: one survey per line, "zone phase cycle upc" separated by tabs, comm
 so are a header line and lines starting with #.
 
 Per survey:
+  0. with --prefix-ids: the survey's OWN S3 silver folder gets the tagged ids first ({UPC}_P<p>C<c>, the ids the
+     database gets; backup in Silver/_backup_cycle_tag/, dry run only counts; tools/fix_cycle_tag_ids_s3.py), so S3
+     silver = database = DHMS references. A combined / survey-UPC folder is not changed. Rewrite failed -> not pushed.
   1. push.py --silver s3://…/Silver/Zone=<z>/Phase=<p>/Cycle=<c>/UPC=<UPC_>/dlm_kpi_new [--apply]
      (push.py takes the project ids from the database pushed to and pushes nothing while there is a BLOCKER;
       one transaction per survey, any error rolls the survey back)
@@ -124,8 +127,39 @@ def silver_of(s):
     return f"{cyc}/{hit or default}/dlm_kpi_new", notes
 
 
+def tag_silver_ids(s, silver, apply, prefix_ids):
+    """--prefix-ids: write the tagged ids ({UPC}_P<p>C<c>, the ones the database gets) into the survey's OWN S3
+    silver folder before the push (backup first; dry run only counts), so S3 silver, the database and the DHMS
+    references (udm_defect_reference) keep the same ids. A folder of another UPC (survey UPC / combined folder,
+    shared with other surveys) is never changed: push.py maps its ids in memory as before.
+    Returns (notes, ok); ok False = the rewrite failed, the survey is not pushed."""
+    if not prefix_ids:
+        return [], True
+    folder = silver.rsplit("/", 1)[0] if silver.rstrip("/").endswith("dlm_kpi_new") else silver
+    own = "UPC=" + re.sub(r"[-/\s]+", "_", s["upc"]).upper()
+    if folder.rstrip("/").rsplit("/", 1)[-1].upper() != own:
+        return [f"Silver ids: folder {folder.rsplit('/', 1)[-1]} is not this UPC's own folder - not changed "
+                f"(ids mapped by push.py only)"], True
+    try:
+        sys.path.insert(0, os.path.join(os.path.dirname(HERE), "tools"))
+        from fix_cycle_tag_ids_s3 import fix_survey_folder
+        notes = []
+        fix_survey_folder(folder, s["upc"], s["phase"], s["cycle"], SILVER_ROOT, apply, log=notes.append)
+        return notes, True
+    except Exception as e:
+        return [f"Silver ids: rewrite FAILED ({type(e).__name__}: {e}) - survey not pushed"], False
+
+
 def run_push(s, apply, out_dir, log_path, tag, extra=()):
     silver, notes = silver_of(s)
+    id_notes, ok = tag_silver_ids(s, silver, apply, "--prefix-ids" in extra)
+    if not ok:
+        for n in id_notes:
+            print(f"{tag} {n}", flush=True)
+        with open(log_path, "w", encoding="utf-8") as log:
+            log.write("\n".join(id_notes) + "\n")
+        return 1, id_notes
+    notes = notes + id_notes
     cmd = [sys.executable, "-u", os.path.join(HERE, "push.py"), "--silver", silver, "--out", out_dir]
     if s.get("survey_upc"):
         cmd += ["--upc", s["upc"]]                         # silver of the survey UPC, pushed under the master UPC

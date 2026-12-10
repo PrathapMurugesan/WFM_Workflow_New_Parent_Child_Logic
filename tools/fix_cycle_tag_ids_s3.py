@@ -145,6 +145,36 @@ def backup_key(location, silver_root, stamp):
     return str(Path(silver_root) / BACKUP / stamp / rel(location, Path(silver_root).parent))
 
 
+def fix_survey_folder(folder, upc, phase, cycle, silver_root, apply, log=print):
+    """One survey's own silver folder (<root>/Zone=/Phase=/Cycle=/UPC=<upc>): id columns to {UPC}_P<p>C<c>.
+    Used by push_silver/batch_push.py before a --prefix-ids push, so S3 has the ids the database gets.
+    Returns {'files': n changed, 'ids': n changed, 'backup': folder or ''}; apply=False only counts."""
+    folder = str(folder).rstrip("/\\")
+    fn = whole_file(tagger(upc, phase, cycle))
+    files = [f for f, _ in list_files(folder) if f"/{BACKUP}/" not in f.replace("\\", "/")
+             and f.endswith((".parquet", ".csv"))]
+    changed = []
+    for f in files:
+        data = read_bytes(f)
+        new, n, ex = (rewrite_parquet if f.endswith(".parquet") else rewrite_csv)(data, fn)
+        if new is not None:
+            changed.append((f, data, new, n, ex))
+    ids = sum(c[3] for c in changed)
+    backup = ""
+    if changed and apply:
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        for f, old, _, _, _ in changed:
+            write_bytes(backup_key(f, silver_root, stamp), old)
+        for f, _, new, _, _ in changed:
+            write_bytes(f, new)
+        backup = f"{str(silver_root).rstrip('/')}/{BACKUP}/{stamp}/"
+    ex = next((c[4][0] for c in changed if c[4]), None)
+    log(f"Silver ids: {len(changed)} of {len(files)} files {'tagged' if apply else 'would be tagged'} "
+        f"P{phase}C{cycle} ({ids:,} ids)" + (f", e.g. {ex[0]} -> {ex[1]}" if ex else "")
+        + (f"; originals in {backup}" if backup else ""))
+    return {"files": len(changed), "ids": ids, "backup": backup}
+
+
 def main(argv=None):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     gold = env_value("S3_GOLD_OUTPUT_DIR", "s3://dhms-new-stgae/DHMS/NSV/Gold").rstrip("/")

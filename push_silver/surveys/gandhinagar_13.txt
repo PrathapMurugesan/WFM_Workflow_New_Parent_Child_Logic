@@ -1,0 +1,14 @@
+# RO Gandhinagar: 13 P1C1 surveys whose DB / udm_defect_reference ids carry _P1C1 but the S3 silver ids do not (check_silver_ids.py)
+B	1	1	N/02001/13003/GJ
+B	1	1	N/02001/16007/GJ
+B	1	1	N/02014/01002/GJ
+B	1	1	N/02015/02003/GJ
+B	1	1	N/02015/03002/GJ
+B	1	1	N/02016/01009/GJ
+B	1	1	N/02016/01012/GJ
+B	1	1	N/04003/13003/GJ
+B	1	1	N/04006/01001/GJ
+B	1	1	N/04006/03001/GJ
+B	1	1	N/04006/04001/GJ
+B	1	1	N/04009/01001/GJ
+B	1	1	N/08009/01001/GJ

@@ -76,11 +76,11 @@ def main():
                                f"WHERE defect_id LIKE ANY(:p)"), c, params={"p": pats})
         ref["defect_id"] = ref["defect_id"].astype(str).str.strip()
         print(f"  {len(ref):,} references found\n", flush=True)
+        fetched = {p[:-1] for p in pats}                   # UPC prefixes already read from udm_defect_reference
 
         for i, s in enumerate(surveys, 1):
             upc, ph, cy = s["upc"], s["phase"], s["cycle"]
             ukey = re.sub(r"[-/\s]+", "_", upc).upper()
-            cyc_re = re.compile(rf"^{re.escape(ukey)}_P{ph}_?C{cy}(_|$)")
             # the folder the push read: UPC folder first, then the survey UPC folder (batch_push.silver_of); a UPC
             # folder without status tables (e.g. an old empty one) falls back to the survey UPC folder
             folder, _ = silver_of(s)
@@ -99,6 +99,22 @@ def main():
             tagged = copy.deepcopy(frames)
             prefix_ids(tagged, {"upc": upc, "phase": ph, "cycle": cy})
             print(f"[{i}/{len(surveys)}] {upc} P{ph}C{cy}  silver {folder}")
+            # multi-stretch survey: the ids of each stretch carry the stretch's own UPC (N_03010_04003_MP_P2C1_...)
+            # -> references of every UPC found in the silver ids belong to this survey too (fetched once each)
+            pre = {ukey}
+            for t, key, _ in STATUS:
+                df = tagged[t]
+                if df is not None and key in df.columns:
+                    pre |= {m.group(1) for m in (re.match(r"^(.+?)_P\d_?C\d(?:_|$)", k) for k in keys(df[key])) if m}
+            new = sorted(p for p in pre if p not in fetched)
+            if new:
+                more = pd.read_sql(text(f"SELECT defect_collection, defect_id FROM {db.schema}.udm_defect_reference "
+                                        f"WHERE defect_id LIKE ANY(:p)"), c, params={"p": [p + "%" for p in new]})
+                more["defect_id"] = more["defect_id"].astype(str).str.strip()
+                ref = pd.concat([ref, more], ignore_index=True).drop_duplicates()
+                fetched.update(new)
+                print(f"  note: stretch UPC(s) in the silver ids: {', '.join(new)} - {len(more):,} references added")
+            cyc_re = re.compile(rf"^(?:{'|'.join(re.escape(p) for p in sorted(pre))})_P{ph}_?C{cy}(_|$)")
             s_refs = s_as = s_pre = s_br = 0
             for table, key, colls in STATUS:
                 df = frames[table]

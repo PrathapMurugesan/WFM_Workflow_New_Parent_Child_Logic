@@ -81,18 +81,21 @@ def main():
             upc, ph, cy = s["upc"], s["phase"], s["cycle"]
             ukey = re.sub(r"[-/\s]+", "_", upc).upper()
             cyc_re = re.compile(rf"^{re.escape(ukey)}_P{ph}_?C{cy}(_|$)")
-            if s.get("survey_upc"):
-                # silver of another (e.g. combined) survey UPC, pushed with push.py --upc: read THAT folder and
-                # write its UPC as this UPC in the id columns, the same way the push did (upc_override.py)
+            # the folder the push read: UPC folder first, then the survey UPC folder (batch_push.silver_of); a UPC
+            # folder without status tables (e.g. an old empty one) falls back to the survey UPC folder
+            folder, _ = silver_of(s)
+            frames = {t: read_silver(folder, t)[0] for t, _, _ in STATUS}
+            if s.get("survey_upc") and all(df is None for df in frames.values()):
                 su = s["survey_upc"].split(";")[0]
                 folder, _ = silver_of({**s, "upc": su, "survey_upc": ""})
                 frames = {t: read_silver(folder, t)[0] for t, _, _ in STATUS}
-                old = survey_of(frames, folder)["upc"] or su
-                override_upc(frames, old, upc)
-                print(f"  note: silver of survey UPC {su}, ids read as {upc} (like push.py --upc)")
-            else:
-                folder, _ = silver_of(s)
-                frames = {t: read_silver(folder, t)[0] for t, _, _ in STATUS}
+            if s.get("survey_upc"):
+                # silver of another (e.g. combined) survey UPC, pushed with push.py --upc: write its UPC as this
+                # UPC in the id columns, the same way the push did (upc_override.py); no-op when it is this UPC
+                old = survey_of(frames, folder)["upc"]
+                if old and re.sub(r"[^0-9A-Z]", "", old.upper()) != re.sub(r"[^0-9A-Z]", "", upc.upper()):
+                    override_upc(frames, old, upc)
+                    print(f"  note: silver of survey UPC {old}, ids read as {upc} (like push.py --upc)")
             tagged = copy.deepcopy(frames)
             prefix_ids(tagged, {"upc": upc, "phase": ph, "cycle": cy})
             print(f"[{i}/{len(surveys)}] {upc} P{ph}C{cy}  silver {folder}")

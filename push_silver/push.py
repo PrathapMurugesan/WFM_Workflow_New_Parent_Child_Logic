@@ -157,7 +157,8 @@ def main() -> int:
                 scopes[table] = scope_sql(table, tcols, survey, values=svals[table])
             else:
                 scopes[table] = None
-        print("Scope   rows of the survey found via the index" +
+        via = sorted({v["column"] for v in svals.values() if v})
+        print(f"Scope   rows of the survey found via the index ({', '.join(via)})" +
               (f"; NO index, whole table read: {', '.join(slow)}" if slow else " in every table"))
         fk_issues = resolve_foreign_keys(conn, db.schema, defs, prepared, scopes, a.mode)   # 2) foreign keys
 

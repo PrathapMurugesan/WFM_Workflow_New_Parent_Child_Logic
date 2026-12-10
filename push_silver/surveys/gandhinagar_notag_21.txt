@@ -1,0 +1,23 @@
+# RO Gandhinagar: 21 more surveys whose S3 silver ids lack the _P<p>C<c> tag that prod / udm_defect_reference have
+# (check_silver_ids.py on gandhinagar_48.txt, 2026-12-10: SILVER_NO_TAG) - fix with tools/fix_cycle_tag_ids_s3.py
+B	1	1	N/01001/06001/GJ
+B	1	2	N/01001/06001/GJ
+B	1	2	N/02001/13003/GJ
+B	1	2	N/02001/16007/GJ
+B	1	2	N/02014/01002/GJ
+B	1	2	N/02015/02003/GJ
+B	1	2	N/02015/03002/GJ
+B	1	2	N/02016/01009/GJ
+B	1	2	N/02016/01012/GJ
+B	1	2	N/04003/13003/GJ
+B	1	2	N/04006/01001/GJ
+B	1	2	N/04006/04001/GJ
+B	1	2	N/04009/01001/GJ
+B	1	2	N/08009/01001/GJ
+B	2	1	N/04003/14001/GJ
+B	2	1	N/04026/04001/GJ
+B	2	1	N/06035/01003/GJ
+B	2	1	N/08009/02001/GJ
+B	2	1	N/08009/06001/GJ
+B	2	1	N/08009/09001/GJ
+B	2	1	N/08063/01003/GJ

@@ -1,0 +1,5 @@
+# RO Chandigarh remaining: zone phase cycle UPC [survey UPC(s)] - from defect_status_list_pmm.xlsx, Silver Layer Status = Populated in Silver, not yet in prod
+A	1	2	N/02007/04001/PB
+A	2	1	N/03008/05001/HR	N/02001/19005/DL
+A	2	2	N/05012/01018/PB	N/05012/01005/PB
+A	1	1	N/08004/03001/HR

@@ -58,8 +58,8 @@ def read_surveys(path):
         if line.lstrip().startswith("#") or at is None or at < 3:
             continue                                       # header / comment / no zone phase cycle before a UPC
         z, p, c, u = parts[at - 3:at + 1]                  # columns before them (e.g. a row number) are ignored
-        nxt = parts[at + 1].strip() if len(parts) > at + 1 else ""
-        su = nxt if ("/" in nxt or nxt.upper().startswith("N_")) and key_of(nxt, 0, 0) != key_of(u, 0, 0) else ""
+        rest = [x for x in parts[at + 1:] if "/" in x or x.upper().startswith("N_")]
+        su = ";".join(x for x in rest if key_of(x, 0, 0) != key_of(u, 0, 0))
         out.append({"zone": z.upper(), "phase": re.sub(r"\D", "", p), "cycle": re.sub(r"\D", "", c),
                     "upc": u.strip(), "survey_upc": su})    # survey_upc: the silver is under another UPC
     seen, uniq = set(), []
@@ -98,21 +98,29 @@ def _s3_folders(prefix):
 
 
 def silver_of(s):
-    """(silver dlm_kpi_new folder, notes). The survey UPC column (e.g. N/01007/01001/DL-RCW) names the folder
-       when given; the folder name is matched ignoring case and - / _ ."""
+    """(silver dlm_kpi_new folder, notes). Folder names are matched ignoring case and - / _ . The UPC folder is
+       tried first, then the survey UPC folder(s) (Survey_UPC column of the status list: the survey whose data is
+       used for the UPC, e.g. N/01007/01001/DL-RCW, or several separated by ; for a multi-stretch survey)."""
     cyc = f"{SILVER_ROOT}/Zone={s['zone']}/Phase={s['phase']}/Cycle={s['cycle']}"
-    src = s.get("survey_upc") or s["upc"]
-    default = "UPC=" + re.sub(r"[-/\s]+", "_", src).upper()
+    cands = [s["upc"]] + [u.strip() for u in re.split(r"[;|]", s.get("survey_upc") or "") if u.strip()]
+    default = "UPC=" + re.sub(r"[-/\s]+", "_", cands[0]).upper()
     notes = []
     try:
         names = _s3_folders(cyc)
     except Exception as e:                                  # listing is only a help: fall back to the default
         names, notes = [], [f"could not list {cyc}: {e}"]
-    want = key_of(src, 0, 0)[0]
-    hit = next((n for n in names if key_of(n[4:], 0, 0)[0] == want), None)
+    hit = None
+    for c in cands:
+        want = key_of(c, 0, 0)[0]
+        hit = next((n for n in names if key_of(n[4:], 0, 0)[0] == want), None)
+        if hit:
+            if c != cands[0]:
+                notes.append(f"no folder for {cands[0]}: using the survey UPC folder {hit}")
+            break
     if names and not hit:
-        near = [n for n in names if key_of(s["upc"], 0, 0)[0] in key_of(n, 0, 0)[0]]
-        notes.append(f"no folder {default} under {cyc}" + (f"; folders with this UPC: {', '.join(near)}" if near else ""))
+        near = sorted({n for c in cands for n in names if key_of(c, 0, 0)[0][:11] in key_of(n, 0, 0)[0]})
+        notes.append(f"no folder {default}" + (f" or for {', '.join(cands[1:])}" if len(cands) > 1 else "")
+                     + f" under {cyc}" + (f"; folders with this UPC: {', '.join(near)}" if near else ""))
     return f"{cyc}/{hit or default}/dlm_kpi_new", notes
 
 
@@ -157,7 +165,7 @@ def status_of(rc, lines, apply):
     if "FAILED and ROLLED BACK" in txt:
         return "FAILED", b, w, pick("FAILED and ROLLED BACK")
     if b:
-        return "BLOCKED", b, w, pick("NOT PUSHED") or f"{b} blocker(s), see the report"
+        return "BLOCKED", b, w, pick("NOT PUSHED") or f"{b} blocker(s), see the report"  # run() adds the text
     if not apply and rc == 0 and m:
         return "DRY_OK", b, w, "dry run, no blockers"
     return "ERROR", b, w, (lines[-1].strip() if lines else f"exit code {rc}")
@@ -245,6 +253,13 @@ def main():
             status, b, w, msg = status_of(rc, lines, a.apply)
         except Exception as e:
             status, b, w, msg = "ERROR", None, None, f"{type(e).__name__}: {e}"
+        if status == "BLOCKED":                            # the blocker text from push.py issues.csv
+            try:
+                isu = pd.read_csv(os.path.join(out_dir, "issues.csv"))
+                isu = isu[isu["severity"] == "BLOCKER"]
+                msg = " || ".join(f"{r['table']}: {r['issue']}" for _, r in isu.head(3).iterrows()) or msg
+            except Exception:
+                pass
         tabs, verified = [], ""
         if status == "PUSHED":
             try:

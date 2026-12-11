@@ -1,0 +1,14 @@
+# RO Patna: zone phase cycle UPC [survey UPC(s)] - from defect_status_list_pmm.xlsx, Silver Layer Status = Populated in Silver, not yet in prod (per UPC in phase/cycle order)
+E	1	2	N/02023/01002/BR
+E	2	1	N/03012/02001/BR
+E	2	1	N/03012/03001/BR
+E	2	1	N/05005/07001/BR
+E	1	2	N/05056/01002/BR
+E	2	1	N/07015/01002/BR
+E	2	1	N/08017/01001/BR
+E	2	1	N/08017/04001/BR
+E	2	1	N/08017/05001/BR
+E	2	1	N/08067/02001/BR
+E	1	1	N/08067/03001/BR
+E	1	2	N/08067/03001/BR
+E	2	1	N/09076/01001/BR

@@ -1,0 +1,17 @@
+# RO Kolkata: zone phase cycle UPC [survey UPC(s)] - from defect_status_list_pmm.xlsx, Silver Layer Status = Populated in Silver, not yet in prod (per UPC in phase/cycle order)
+E	1	1	N/02004/01001/WB
+E	1	2	N/02004/01001/WB
+E	1	2	N/02004/02001/WB
+E	1	2	N/02005/19002/WB
+E	1	3	N/02025/04007/WB	N/02025/04001/WB
+E	1	3	N/02026/01003/WB
+E	1	2	N/06040/02001/WB
+E	1	3	N/06040/02001/WB
+E	2	1	N/08005/03001/WB
+E	1	1	N/08005/04001/WB
+E	1	2	N/08005/04001/WB
+E	1	3	N/08005/05001/WB
+E	2	1	N/08005/05001/WB
+E	1	3	N/08005/06001/WB
+E	1	1	N/15001/01001/WB	N/04001/26001/WB
+E	1	2	N/15001/01001/WB

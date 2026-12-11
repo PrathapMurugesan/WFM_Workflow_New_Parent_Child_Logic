@@ -1,0 +1,17 @@
+# RO Bhubaneswar: zone phase cycle UPC [survey UPC(s)] - from defect_status_list_pmm.xlsx, Silver Layer Status = Populated in Silver, not yet in prod (per UPC in phase/cycle order)
+E	1	1	N/02004/04001/OR
+E	1	2	N/02004/04001/OR
+E	2	1	N/02004/10001/OR
+E	2	1	N/02004/11002/OR
+E	1	2	N/04001/22001/OR
+E	2	1	N/04001/23001/OR
+E	2	1	N/04001/24002/OR
+E	1	1	N/04001/25001/OR
+E	1	2	N/04001/25001/OR
+E	1	2	N/04001/27001/OR
+E	1	2	N/04001/28001/OR
+E	1	2	N/05004/03001/OR
+E	2	1	N/05057/01002/OR
+E	2	1	N/09059/01001/OR
+E	2	1	N/09060/01002/OR
+E	1	2	N/09060/02001/OR

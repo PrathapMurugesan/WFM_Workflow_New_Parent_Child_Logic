@@ -1,0 +1,14 @@
+# RO Ranchi: zone phase cycle UPC [survey UPC(s)] - from defect_status_list_pmm.xlsx, Silver Layer Status = Populated in Silver, not yet in prod (per UPC in phase/cycle order)
+E	1	2	N/02005/15001/JH
+E	1	2	N/02005/16001/JH
+E	1	2	N/04010/11001/JH
+E	1	2	N/05004/02004/JH	N/05004/02003/JH
+E	1	2	N/05004/04003/JH
+E	1	2	N/05004/04004/JH
+E	1	2	N/05004/04005/JH
+E	2	1	N/08008/03001/JH
+E	1	2	N/08008/07001/JH
+E	1	2	N/08008/08001/JH
+E	1	2	N/08025/05001/JH-RCW	N/08025/05001/JH
+E	1	2	N/08025/06001/JH
+E	2	1	N/09070/01001/JH

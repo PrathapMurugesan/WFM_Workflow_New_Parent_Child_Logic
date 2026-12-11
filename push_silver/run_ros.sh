@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Push several RO lists one after the other, with a prod storage check before each RO.
 #   bash run_ros.sh surveys/lucknow_27.txt surveys/hyderabad_21.txt ...
-# Before each list: RDS status must be available / storage-optimization and free space must be at least
+# Before each list: RDS status must be available / storage-optimization / backing-up (writes OK) and free space must be at least
 # (surveys x GB_PER_SURVEY + SPARE_GB). If not, it stops BEFORE pushing that RO (nothing half done).
 # Output per list: reports/<list name>_push/ (results.csv, tables.csv), log /root/<list name>_push.log
 set -u
@@ -21,7 +21,7 @@ gate() {  # $1 = GB needed
       --query "DBInstances[0].[DBInstanceStatus,AllocatedStorage,MaxAllocatedStorage]" --output text)
   g=$(free_gb)
   echo "=== $(date -u '+%F %H:%M UTC')  status/allocGB/maxGB: $s   free: ${g:-?} GB   need: $1 GB"
-  case "$s" in available*|storage-optimization*) ;; *) echo "STOP: status not available"; return 1;; esac
+  case "$s" in available*|storage-optimization*|backing-up*) ;; *) echo "STOP: status not available"; return 1;; esac
   [ -n "$g" ] && [ "$g" -ge "$1" ] || { echo "STOP: not enough free space"; return 1; }
 }
 

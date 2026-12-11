@@ -2,7 +2,8 @@
 # Push several RO lists one after the other, with a prod storage check before each RO.
 #   bash run_ros.sh surveys/lucknow_27.txt surveys/hyderabad_21.txt ...
 # Before each list: RDS status must be available / storage-optimization / backing-up (writes OK) and free space must be at least
-# (surveys x GB_PER_SURVEY + SPARE_GB). If not, it stops BEFORE pushing that RO (nothing half done).
+# (surveys x GB_PER_SURVEY + SPARE_GB). If not, it waits for storage autoscaling (WAIT_TRIES x 10 min), then stops
+# BEFORE pushing that RO (nothing half done).
 # Output per list: reports/<list name>_push/ (results.csv, tables.csv), log /root/<list name>_push.log
 set -u
 cd "$(dirname "$0")"
@@ -30,7 +31,13 @@ for list in "$@"; do
   n=$(grep -cvE '^\s*(#|$)' "$list")
   need=$(awk -v n=$n -v p=$GB_PER_SURVEY -v s=$SPARE_GB 'BEGIN{printf "%d", n*p+s+0.999}')
   echo; echo "##### $name: $n surveys ($list)"
-  gate "$need" || { echo "##### stopped before $name - remaining lists not pushed"; exit 1; }
+  # not enough room: wait for RDS storage autoscaling (WAIT_TRIES x 10 min, default 9 = 90 min), then give up
+  tries=0
+  until gate "$need"; do
+    tries=$((tries + 1))
+    [ "$tries" -le "${WAIT_TRIES:-9}" ] || { echo "##### stopped before $name - remaining lists not pushed"; exit 1; }
+    echo "    waiting 10 min for storage (try $tries/${WAIT_TRIES:-9}) ..."; sleep 600
+  done
   $PY $WITH_ENV $PROD_ENV $PY batch_push.py --surveys "$list" --prefix-ids --fit-text image_name --copy --apply \
       --out "reports/${name}_push" 2>&1 | tee "/root/${name}_push.log"
   $PY - "reports/${name}_push/results.csv" <<'EOF'

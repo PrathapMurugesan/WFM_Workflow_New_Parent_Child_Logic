@@ -72,7 +72,7 @@ def resolve(conn, schema: str, defs: dict, prepared: dict, scopes: dict, mode: s
             column = t.column(col) or {}
             if not missing or not config.NULL_UNMATCHED_FK or not column.get("nullable"):
                 continue
-            mask = df[col].map(lambda v: not _null(v) and _txt(v) in missing)
+            mask = df[col].map(lambda v: not _null(v) and _txt(v) in missing).astype(bool)
             n = int(mask.sum())
             df[col] = df[col].astype(object)
             df.loc[mask, col] = None

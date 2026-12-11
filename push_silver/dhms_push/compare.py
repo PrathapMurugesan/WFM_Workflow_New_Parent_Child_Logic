@@ -157,7 +157,7 @@ def compare(t: TableDef, df: pd.DataFrame | None, conn: Connection | None, db_ch
                  "db_default": c["default"], "in_silver": False} for c in t.columns], issues
 
     n = len(df)
-    nulls = {c: df[c].map(_is_null) for c in df.columns}
+    nulls = {c: df[c].map(_is_null).astype(bool) for c in df.columns}   # bool even for an empty table (empty string column: sum() = '')
     for c in t.columns:
         name = c["name"]
         row = {"table": t.table, "column": name, "db_type": c["type"], "db_nullable": c["nullable"],
@@ -261,7 +261,7 @@ def compare(t: TableDef, df: pd.DataFrame | None, conn: Connection | None, db_ch
             continue
         k = df[keys].map(_key) if hasattr(df, "map") else df[keys].applymap(_key)
         if not nnd:   # Postgres: a key with a NULL part never equals another (unless NULLS NOT DISTINCT)
-            k = k[~df[keys].map(_is_null).any(axis=1)]
+            k = k[~df[keys].map(_is_null).astype(bool).any(axis=1)]
         dup = int(k.duplicated(keep=False).sum())
         if dup:
             issue("BLOCKER", ", ".join(keys), f"duplicate {kind} values inside the silver file", dup,
@@ -294,7 +294,7 @@ def compare(t: TableDef, df: pd.DataFrame | None, conn: Connection | None, db_ch
             found |= pushed_values(pushed, t.schema, fk)
         miss = [v for v in vals if v not in found and str(v) not in {str(f) for f in found}]
         if miss:
-            rows = int(df[col].map(lambda v: not _is_null(v) and (_key(v) in miss or str(_key(v)) in map(str, miss))).sum())
+            rows = int(df[col].map(lambda v: not _is_null(v) and (_key(v) in miss or str(_key(v)) in map(str, miss))).astype(bool).sum())
             issue("BLOCKER", col, f"foreign key {fk['name']}: value not in {fk['ref_table']}.{ref}", rows,
                   miss[:MAX_EXAMPLES])
 

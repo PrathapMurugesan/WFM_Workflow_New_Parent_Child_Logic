@@ -1,0 +1,14 @@
+# RO Raipur: zone phase cycle UPC [survey UPC(s)] - from defect_status_list_pmm.xlsx, Silver Layer Status = Populated in Silver, not yet in prod (per UPC in phase/cycle order)
+D	1	1	N/04001/17001/CG
+D	1	2	N/04001/17001/CG
+D	1	1	N/04001/18001/CG
+D	1	2	N/04001/18001/CG
+D	1	1	N/04001/19001/CG
+D	1	2	N/04001/19001/CG
+D	1	1	N/04001/21001/CG
+D	1	2	N/04001/21001/CG
+D	1	1	N/04010/03001/CG
+D	1	2	N/04010/03001/CG
+D	1	1	N/09081/01001/CG
+D	1	2	N/09081/01001/CG
+D	2	1	N/09082/01001/CG

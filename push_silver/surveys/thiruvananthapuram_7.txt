@@ -1,0 +1,8 @@
+# RO Thiruvananthapuram: zone phase cycle UPC [survey UPC(s)] - from defect_status_list_pmm.xlsx, Silver Layer Status = Populated in Silver, not yet in prod (per UPC in phase/cycle order)
+D	1	1	N/02013/08001/KL
+D	1	2	N/02013/08001/KL
+D	1	1	N/02013/11001/KL
+D	1	2	N/02013/11001/KL
+D	1	2	N/02013/13002/KL	N/02013/13003/KL
+D	1	2	N/04002/20002/KL
+D	1	2	N/04002/20005/KL

@@ -1,0 +1,9 @@
+# RO Jammu: zone phase cycle UPC [survey UPC(s)] - from defect_status_list_pmm.xlsx, Silver Layer Status = Populated in Silver, not yet in prod (per UPC in phase/cycle order)
+A	2	1	N/02006/02001/JK
+A	1	1	N/02006/03001/JK
+A	2	1	N/02006/04007/JK
+A	2	1	N/02006/05001/JK
+A	2	1	N/02006/06001/JK
+A	1	1	N/02006/07001/JK
+A	1	2	N/02006/07001/JK
+A	2	1	N/02007/01001/JK

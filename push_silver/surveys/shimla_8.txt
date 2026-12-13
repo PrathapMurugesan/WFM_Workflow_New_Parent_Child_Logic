@@ -1,0 +1,9 @@
+# RO Shimla: zone phase cycle UPC [survey UPC(s)] - from defect_status_list_pmm.xlsx, Silver Layer Status = Populated in Silver, not yet in prod (per UPC in phase/cycle order)
+A	2	1	N/08021/03002/HP
+A	2	2	N/08021/03002/HP
+A	2	1	N/08021/03003/HP
+A	2	1	N/08021/05001/HP
+A	1	1	N/08021/06001/HP
+A	1	2	N/08021/06001/HP
+A	2	2	N/08021/06001/HP
+A	2	1	N/08021/07001/HP

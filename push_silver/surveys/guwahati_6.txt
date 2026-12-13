@@ -1,0 +1,7 @@
+# RO Guwahati: zone phase cycle UPC [survey UPC(s)] - from defect_status_list_pmm.xlsx, Silver Layer Status = Populated in Silver, not yet in prod (per UPC in phase/cycle order)
+E	1	1	N/02026/01004/AS	N/02026/03001/AS	N/02026/04001/AS
+E	1	1	N/02026/06003/AS	N/02026/06001/AS
+E	1	2	N/02026/06003/AS
+E	2	1	N/02027/01003/AS
+E	1	2	N/09083/01001/ML
+E	1	3	N/09083/02001/ML

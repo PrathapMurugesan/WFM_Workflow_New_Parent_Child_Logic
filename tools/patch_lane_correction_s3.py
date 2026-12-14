@@ -2,8 +2,11 @@
 S3 silver of surveys that were built BEFORE it - without re-running silver (ids, display ids, values stay as they are).
 
 Per survey (zone phase cycle upc [survey upc] per line, as the push_silver lists):
-  1. bronze D4 10 m report (<bronze root>/Zone=/Phase=/Cycle=/UPC=<upc>/d4/*defect*report*) -> silver d4_to_long ->
-     lane_fix.correct_d4_long() with config.LANE_CORRECTION_PARAMS = exactly what a new silver run does
+  1. the lane GPS of the survey: by default its own silver geometry_child (dlm_kpi_new; one row per lane per 10 m with
+     start / end lat / long - the D4 lane points every table took its coordinates from; written by the new silver and
+     by the NSV v8 dlm-extraction silver), --source d4 the bronze D4 10 m report instead -> lane_fix.correct_d4_long()
+     with config.LANE_CORRECTION_PARAMS = exactly what a new silver run does (geometry_child gives the same result as
+     D4: checked on N/04018/05004/AP and N/04018/05002/AP, 0 rows different)
   2. every D4 point the correction moved: original (lat, long, chainage) -> corrected (lat, long)
   3. every parquet / csv of the survey's silver folder: each lat / long column pair (start_lat + start_long,
      l2_end_lat + l2_end_long, start_latitude + start_longitude ...) whose ORIGINAL value is such a point (matched with
@@ -364,7 +367,27 @@ def db_step(conn, schema, s, changes, apply):
     return out
 
 
-def patch_survey(s, silver_root, bronze_root, apply, stamp, out_dir, db=None, log=print, force=False):
+def geometry_points(folder):
+    """the survey's own lane GPS from its silver geometry_child (one row per lane per 10 m, start / end lat / long:
+    the same D4 lane points every silver table took its coordinates from - both the new silver and the NSV v8
+    dlm-extraction silver write it) as a d4_long-like frame; None when the survey has no geometry_child"""
+    for ext in ("parquet", "csv"):
+        loc = f"{folder.rstrip('/')}/dlm_kpi_new/geometry_child.{ext}" if folder.startswith("s3://") else \
+            str(Path(folder) / "dlm_kpi_new" / f"geometry_child.{ext}")
+        try:
+            g = read_table(loc)
+        except Exception:  # noqa: BLE001
+            continue
+        need = ["lane", "start_chainage", "end_chainage", "start_latitude", "start_longitude", "end_latitude", "end_longitude"]
+        if g.empty or any(c not in g.columns for c in need):
+            continue
+        g = g[need].rename(columns={"start_latitude": "start_lat", "start_longitude": "start_long",
+                                    "end_latitude": "end_lat", "end_longitude": "end_long"})
+        return g.reset_index(drop=True)
+    return None
+
+
+def patch_survey(s, silver_root, bronze_root, apply, stamp, out_dir, db=None, log=print, force=False, source="geometry"):
     """S3 silver (+ with db: the database rows) of one survey. db = (engine, schema) or None.
     Order with db + apply: database UPDATE in one transaction (committed only when every table updated exactly its
     rows), THEN the S3 files (backup first). A database failure leaves S3 as it is, so the survey can be re-run."""
@@ -384,13 +407,22 @@ def patch_survey(s, silver_root, bronze_root, apply, stamp, out_dir, db=None, lo
                    secs_total=round(time.time() - t0, 1))
         log(f"  {s['upc']} P{s['phase']}C{s['cycle']}: ALREADY_CORRECTED ({rep['note']})")
         return rep, []
-    d4_files = bronze_d4_files(s, bronze_root, upc_folder)
-    rep["d4_files"] = " | ".join(re.split(r"[/\\]", f)[-1] for f in d4_files)
-    if not d4_files:
-        rep.update(status="NO_BRONZE_D4", note=f"no D4 report under {bronze_root} for UPC={upc_folder}",
+    d4, rep["source"] = None, ""
+    if source in ("geometry", "auto"):
+        d4 = geometry_points(folder)
+        if d4 is not None:
+            rep["source"] = "silver geometry_child"
+    if d4 is None and source in ("d4", "auto"):
+        d4_files = bronze_d4_files(s, bronze_root, upc_folder)
+        if d4_files:
+            d4 = pd.concat([d4_to_long(read_table(f)) for f in d4_files], ignore_index=True)
+            rep["source"] = "bronze D4: " + " | ".join(re.split(r"[/\\]", f)[-1] for f in d4_files)
+    if d4 is None:
+        rep.update(status="NO_LANE_GPS", note=f"no geometry_child in {folder}/dlm_kpi_new"
+                   + ("" if source == "geometry" else f" and no D4 report under {bronze_root} for UPC={upc_folder}"),
                    secs_total=round(time.time() - t0, 1))
+        log(f"  {s['upc']} P{s['phase']}C{s['cycle']}: NO_LANE_GPS")
         return rep, []
-    d4 = pd.concat([d4_to_long(read_table(f)) for f in d4_files], ignore_index=True)
     fixed, audit = correct_d4_long(d4, f"{under(s['upc'])}_P{s['phase']}C{s['cycle']}", config.LANE_CORRECTION_PARAMS)
     tag = f"{under(s['upc'])}_P{s['phase']}C{s['cycle']}"
     (Path(out_dir) / "audit").mkdir(parents=True, exist_ok=True)
@@ -489,7 +521,7 @@ def patch_survey(s, silver_root, bronze_root, apply, stamp, out_dir, db=None, lo
     rep["secs_total"] = round(time.time() - t0, 1)
     dbt = (f"  db rows {rep.get('db_rows_to_update', 0):,} (in db {rep.get('db_matched', '-')}, updated {rep.get('db_updated', '-')})"
            if db is not None else f"  db rows to update {rep.get('db_rows_to_update', 0):,}")
-    log(f"  {s['upc']} P{s['phase']}C{s['cycle']}: {rep['status']}  D4 rows moved {rep['d4_rows_moved']:,} "
+    log(f"  {s['upc']} P{s['phase']}C{s['cycle']}: {rep['status']}  lane rows moved {rep['d4_rows_moved']:,} "
         f"({rep['lanes_moved'] or '-'})  silver files {rep['files_changed']}  values {rep['values_changed']:,}{dbt}"
         f"  [{rep['secs_total']} s]")
     return rep, tables
@@ -530,6 +562,9 @@ def main(argv=None):
     p.add_argument("--db-from", help="database step only, from the change files of an earlier run (its --out)")
     p.add_argument("--apply", action="store_true", help="write (default: dry run, nothing changes anywhere)")
     p.add_argument("--limit", type=int, help="only the first N surveys of the list (timing test)")
+    p.add_argument("--source", choices=["geometry", "d4", "auto"], default="geometry",
+                   help="lane GPS: the survey's silver geometry_child (default; every pushed survey has it), bronze D4, "
+                        "or geometry_child then D4 (auto)")
     p.add_argument("--force", action="store_true", help=f"also surveys whose silver has {MARKER} (NOT safe: corrects twice)")
     p.add_argument("--out", default=str(ROOT / "logs" / "manual" / f"lane_patch_{datetime.now():%Y%m%d_%H%M%S}"))
     o = p.parse_args(argv)
@@ -554,7 +589,7 @@ def main(argv=None):
     reps, tabs, t0 = [], [], time.time()
     for i, s in enumerate(surveys, 1):
         try:
-            r, t = patch_survey(s, o.silver_root, o.bronze_root, o.apply, stamp, out, db, force=o.force)
+            r, t = patch_survey(s, o.silver_root, o.bronze_root, o.apply, stamp, out, db, force=o.force, source=o.source)
         except Exception as e:  # noqa: BLE001  one survey never stops the batch
             r, t = {**{k: s[k] for k in ("zone", "phase", "cycle", "upc")}, "status": "ERROR",
                     "note": f"{type(e).__name__}: {str(e)[:300]}"}, []
@@ -573,7 +608,7 @@ def main(argv=None):
     num = lambda c: (pd.to_numeric(rep[c], errors="coerce").fillna(0) if c in rep  # noqa: E731
                      else pd.Series(0.0, index=rep.index))
     print("\n" + str(rep["status"].value_counts().to_dict()))
-    print(f"D4 rows moved {int(num('d4_rows_moved').sum()):,} | silver values changed {int(num('values_changed').sum()):,} | "
+    print(f"lane rows moved {int(num('d4_rows_moved').sum()):,} | silver values changed {int(num('values_changed').sum()):,} | "
           f"database rows to update {int(num('db_rows_to_update').sum()):,}"
           + (f" (in database {int(num('db_matched').sum()):,}, updated {int(num('db_updated').sum()):,})" if db else ""))
     t = num("secs_total")

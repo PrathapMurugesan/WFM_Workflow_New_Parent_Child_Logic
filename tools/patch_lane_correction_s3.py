@@ -565,6 +565,9 @@ def main(argv=None):
             pd.DataFrame(reps).to_csv(out / "lane_patch_report.csv", index=False)
             print(f"  ... {i}/{len(surveys)}  ({time.time() - t0:,.0f} s so far)", flush=True)
     rep = pd.DataFrame(reps)
+    if rep.empty:
+        print(f"no survey read from {o.surveys} (zone phase cycle upc per line) - nothing done")
+        return rep
     rep.to_csv(out / "lane_patch_report.csv", index=False)
     pd.DataFrame(tabs).to_csv(out / "lane_patch_tables.csv", index=False)
     num = lambda c: (pd.to_numeric(rep[c], errors="coerce").fillna(0) if c in rep  # noqa: E731

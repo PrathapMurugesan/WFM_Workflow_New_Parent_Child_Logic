@@ -591,8 +591,11 @@ def main(argv=None):
         try:
             r, t = patch_survey(s, o.silver_root, o.bronze_root, o.apply, stamp, out, db, force=o.force, source=o.source)
         except Exception as e:  # noqa: BLE001  one survey never stops the batch
+            import traceback
+            tb = traceback.extract_tb(e.__traceback__)
+            where = " <- ".join(f"{Path(f.filename).name}:{f.lineno} {f.name}" for f in reversed(tb[-4:]))
             r, t = {**{k: s[k] for k in ("zone", "phase", "cycle", "upc")}, "status": "ERROR",
-                    "note": f"{type(e).__name__}: {str(e)[:300]}"}, []
+                    "note": f"{type(e).__name__}: {str(e)[:200]} at {where}"}, []
             print(f"  {s['upc']} P{s['phase']}C{s['cycle']}: ERROR {r['note']}")
         reps.append(r)
         tabs += t

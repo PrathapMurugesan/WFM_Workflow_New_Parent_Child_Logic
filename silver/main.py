@@ -133,6 +133,11 @@ def run_project(args, steps, project_dir=None):
             report.append({'upc': prj.upc, 'table': '(hierarchy display_defect_id)', 'status': 'FAILED', 'rows': 0,
                            'breach': None, 'error': f"{type(e).__name__}: {e}"})
 
+        audit = getattr(prj, 'lane_correction_audit', None)
+        if audit is not None and len(audit):
+            os.makedirs(os.path.join(prj.out_dir, 'dq'), exist_ok=True)
+            audit.assign(upc=prj.upc).to_csv(os.path.join(prj.out_dir, 'dq', 'lane_correction_audit.csv'), index=False)
+
         print("\nSources used:")
         for k, v in prj.sources_used.items():
             print(f"  {k}: {v}")

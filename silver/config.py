@@ -94,6 +94,15 @@ LANE_TO_DIRECTION = {**{f'L{i}': 'Increasing' for i in range(1, 9)},
 #   _end_long columns (NULL when the lane is not in D4). Any other lane that has data in D4 (L3, L4, R3 …) gets
 #   the same 6 columns added automatically, in lane order (as the DLM notebook).
 MASTER_CHAINAGE_LANES = ['L1', 'L2', 'R1', 'R2']
+
+# ── Lane merge-correction (GPS) ─────────────────────────────────────────────
+# The data team's Lane Merge-Correction (common/lane_correction.py, common/lane_fix.py) on the D4 lane-wise 10 m
+# lat / long, BEFORE any table is built: a lane that comes closer than lane_width - tolerance (3.0 m) to an adjacent
+# lane of the same side is moved sideways back to (lane# - ref#) x 3.5 m from L1 / R1 (never moved). Every table's
+# start / end lat / long then carries the corrected position. Audit: <out>/dq/lane_correction_audit.csv.
+# Needs shapely >= 2.0 and pyproj. False = lat / long exactly as delivered in D4.
+LANE_CORRECTION = _os.environ.get('NSV_LANE_CORRECTION', '1').strip() not in ('0', 'false', 'no', 'off')   # env NSV_LANE_CORRECTION=0 turns it off
+LANE_CORRECTION_PARAMS = dict(W=3.5, T=0.5, gap=1000.0, min_part=30.0, min_valid=0.5, blend_m=30.0, win=3)
 #   How lhs_* / rhs_* start/end lat-long are taken from the side's lanes in each 10 m row:
 #     'lane_extent'→ as the DLM notebook: start lat/long of the lane with the lowest start chainage,
 #                    end lat/long of the lane with the highest end chainage (tie → lowest lane number) (current choice)

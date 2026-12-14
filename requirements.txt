@@ -13,3 +13,5 @@ python-dotenv>=1.0
 sqlalchemy>=2.0
 psycopg2-binary>=2.9
 pytest>=8
+shapely>=2.0          # silver lane merge-correction (common/lane_correction.py)
+pyproj>=3.5

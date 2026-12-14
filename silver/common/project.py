@@ -633,6 +633,11 @@ class Project:
             raise FileNotFoundError("D4 10m defect report not found")
         df = pd.concat([d4_to_long(self.read_any(f)) for f in files], ignore_index=True)
         print(f"  D4 10m report: {[os.path.basename(f) for f in files]} → lanes {sorted(df['lane'].unique())}, {len(df):,} lane-rows")
+        self.lane_correction_audit = None
+        if getattr(config, 'LANE_CORRECTION', False):
+            from common.lane_fix import correct_d4_long, summary
+            df, self.lane_correction_audit = correct_d4_long(df, self.id_prefix, config.LANE_CORRECTION_PARAMS)
+            print(f"  {summary(self.lane_correction_audit)}")
         return df
 
     @cached_property

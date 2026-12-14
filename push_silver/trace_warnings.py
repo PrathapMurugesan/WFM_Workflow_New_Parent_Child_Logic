@@ -15,7 +15,8 @@ Per survey, per layer:
   SILVER  Silver/.../dlm_kpi_new: master_roughness_parent + master_roughness_child_10m
 Then a verdict says in which layer the problem starts (vendor Excel or our pipeline).
 
-Writes into --out:  warn_trace.csv (one line per survey = the file to share), raw_sheets.csv (every raw sheet read),
+Writes into --out:  warn_trace.csv (one line per survey = the file to share),
+detail_rows.csv (every raw sheet, bronze table and silver table: one ALL line + one line per lane with chainage, km, gaps),
 files.csv (every raw / bronze file listed), summary.txt
 """
 import argparse, hashlib, io, json, os, re, sys
@@ -78,8 +79,8 @@ def raw_root_from_env():
 def index_raw(root):
     """{upc key: [(zone, phase, cycle, s3 uri of the UPC folder)]} for one download root (zone folders found up to
     3 levels below the root)."""
-    bucket, prefix = split(root.rstrip("/") + "/")
-    prefix = re.sub(r"/+", "/", prefix) if prefix.strip("/") else ""
+    bucket, prefix = split(root.rstrip("/") + "/")       # keep '//' in the key: the download root really has it
+    prefix = prefix if prefix.strip("/") else ""
     idx, todo, zones = defaultdict(list), [(prefix, 0)], []
     while todo:
         p, d = todo.pop()
@@ -151,14 +152,21 @@ def stats(df, fr=None, to=None, lane=None):
     t["t"] = t["t"].fillna(t["f"])
     lo, hi = np.minimum(t["f"], t["t"]), np.maximum(t["f"], t["t"])
     t["lo"], t["hi"] = lo, hi
-    gaps, maxgap, cov = 0, 0.0, 0.0
-    for _, g in t.groupby("l"):
+    gaps, maxgap, cov, per_lane = 0, 0.0, 0.0, []
+    for ln, g in t.groupby("l"):
         g = g.sort_values("lo")
-        cov += (g["hi"] - g["lo"]).clip(lower=0).sum()
+        lc = float((g["hi"] - g["lo"]).clip(lower=0).sum())
+        cov += lc
         gap = (g["lo"].values[1:] - np.maximum.accumulate(g["hi"].values)[:-1]) if len(g) > 1 else np.array([])
+        big = gap[gap > 1000] if len(gap) else gap
         if len(gap):
-            gaps += int((gap > 1000).sum())
+            gaps += int(len(big))
             maxgap = max(maxgap, float(gap.max()))
+        starts = g["lo"].values[1:][gap > 1000] if len(gap) else []
+        per_lane.append({"lane": ln, "rows": len(g), "from_m": round(float(g["lo"].min()), 1),
+                         "to_m": round(float(g["hi"].max()), 1), "km_covered": round(lc / 1000, 3),
+                         "gaps_over_1km": int(len(big)), "max_gap_m": round(float(gap.max()), 1) if len(gap) else 0,
+                         "gap_list": "; ".join(f"{e - x:.0f} m before {e:.0f}" for x, e in zip(big, starts))[:300]})
     num = df.apply(lambda c: to_num(c).round(3)).dropna(axis=1, how="all")
     sig = hashlib.md5((str(len(t)) + "|" + "|".join(",".join(f"{x:.3f}" for x in sorted(num[c].dropna()))
                                                      for c in sorted(num.columns, key=str))).encode()).hexdigest()[:10]
@@ -167,7 +175,19 @@ def stats(df, fr=None, to=None, lane=None):
             "from_m": round(float(lo.min()), 1), "to_m": round(float(hi.max()), 1),
             "span_km": round(float(hi.max() - lo.min()) / 1000, 3),
             "km_per_lane": round(float(cov) / 1000 / max(nl, 1), 3), "gaps_over_1km": gaps, "max_gap_m": round(maxgap, 1),
-            "unit": ua, "chainage_cols": f"{fr} | {to}", "sig": sig}
+            "unit": ua, "chainage_cols": f"{fr} | {to}", "sig": sig, "per_lane": per_lane}
+
+
+def detail_rows(s, layer, source, st):
+    """one line for the whole table + one per lane (the detail CSV)"""
+    base = {"warning": s["warning"], "zone": s["zone"], "phase": s["phase"], "cycle": s["cycle"], "upc": s["upc"],
+            "layer": layer, "source": source}
+    keep = ("rows", "lanes", "from_m", "to_m", "span_km", "km_per_lane", "gaps_over_1km", "max_gap_m", "unit",
+            "chainage_cols", "sig", "note")
+    out = [{**base, "lane": "ALL", **{k: st.get(k, "") for k in keep}}]
+    for pl in st.get("per_lane", []):
+        out.append({**base, **pl})
+    return out
 
 
 def excel_sheets(body, name):
@@ -249,18 +269,15 @@ def trace(s, raw_idx, max_mb):
     for b, o in d2:
         nm = o["key"].rsplit("/", 1)[-1]
         if o["size"] > max_mb * 1e6:
-            sheets_out.append({"upc": s["upc"], "phase": s["phase"], "cycle": s["cycle"], "file": nm,
-                               "note": f"skipped, {o['size'] / 1e6:.0f} MB > --max-mb"})
+            sheets_out += detail_rows(s, "raw", nm, {"note": f"skipped, {o['size'] / 1e6:.0f} MB > --max-mb"})
             continue
         try:
             for sh, df in excel_sheets(get(b, o["key"]), nm).items():
                 st = stats(df)
                 raw_sheets.append((f"{nm} :: {sh}", st))
-                sheets_out.append({"upc": s["upc"], "phase": s["phase"], "cycle": s["cycle"], "file": nm,
-                                   "sheet": sh, **st})
+                sheets_out += detail_rows(s, "raw", f"{nm} :: {sh}", st)
         except Exception as e:  # noqa: BLE001
-            sheets_out.append({"upc": s["upc"], "phase": s["phase"], "cycle": s["cycle"], "file": nm,
-                               "note": f"could not read: {type(e).__name__}: {str(e)[:120]}"})
+            sheets_out += detail_rows(s, "raw", nm, {"note": f"could not read: {type(e).__name__}: {str(e)[:120]}"})
     name, st = pick_main(raw_sheets)
     r["raw_sheet"] = name or ""
     for f in ("rows", "lanes", "from_m", "to_m", "span_km", "km_per_lane", "gaps_over_1km", "max_gap_m", "unit", "sig"):
@@ -292,22 +309,26 @@ def trace(s, raw_idx, max_mb):
         except Exception as e:  # noqa: BLE001
             r["bronze_d2_status"] = f"manifest unreadable: {type(e).__name__}"
     pq = [o for o in d2b if o["key"].endswith(".parquet") and "/meta/" not in o["key"]]
-    ca = [o for o in pq if "_ca" in o["key"].rsplit("/", 1)[-1].lower() and "irc" not in o["key"].lower()] or \
-         sorted(pq, key=lambda o: -o["size"])[:1]
-    st = {}
-    if ca:
-        r["bronze_ca_file"] = ca[0]["key"].rsplit("/", 1)[-1]
+    r["bronze_d2_parquets"] = " | ".join(o["key"].rsplit("/", 1)[-1] for o in pq)[:300]
+    bz_tables = []
+    for o in sorted(pq, key=lambda o: -o["size"])[:12]:
+        nm = o["key"].rsplit("/", 1)[-1]
         try:
-            st = stats(pd.read_parquet(io.BytesIO(get(BUCKET, ca[0]["key"]))))
+            st = stats(pd.read_parquet(io.BytesIO(get(BUCKET, o["key"]))))
         except Exception as e:  # noqa: BLE001
             st = {"note": f"could not read: {type(e).__name__}"}
+        bz_tables.append((nm.replace(".parquet", ""), st))
+        sheets_out += detail_rows(s, "bronze", nm, st)
+    name, st = pick_main(bz_tables)
+    r["bronze_ca_file"] = name or ""
     for f in ("rows", "lanes", "from_m", "to_m", "span_km", "km_per_lane", "gaps_over_1km", "max_gap_m", "sig"):
         r[f"bronze_{f}"] = st.get(f, "")
 
     # ---- SILVER
     folder, _ = silver_of(s)
     r["silver_folder"] = folder
-    for t, pre in (("master_roughness_parent", "silver"), ("master_roughness_child_10m", "silver10m")):
+    for t, pre in (("master_roughness_parent", "silver"), ("master_roughness_child_10m", "silver10m"),
+                   ("master_rutting_parent", "silver_rut")):
         b, k = split(folder)
         try:
             df = pd.read_parquet(io.BytesIO(get(b, f"{k}/{t}.parquet")))
@@ -320,6 +341,7 @@ def trace(s, raw_idx, max_mb):
                 st["sig"] = hashlib.md5((str(len(df)) + "|" + ",".join(f"{x:.3f}" for x in sorted(v))).encode()).hexdigest()[:10]
         except Exception as e:  # noqa: BLE001
             st = {"rows": 0, "note": f"{t}: {type(e).__name__}"}
+        sheets_out += detail_rows(s, "silver", t, st)
         keep = ("rows", "lanes", "from_m", "to_m", "span_km", "km_per_lane", "gaps_over_1km", "max_gap_m", "sig") \
             if pre == "silver" else ("rows", "from_m", "to_m", "span_km", "gaps_over_1km", "max_gap_m")
         for f in keep:
@@ -340,48 +362,43 @@ def close(a, b, tol=100):
 
 
 def verdict(r):
+    """(code, text). The source = the raw Excel when it was read, else bronze (raw missing in S3)."""
     w = str(r["warning"])
     raw_ok, bz_ok = bool(r.get("raw_rows")), bool(r.get("bronze_rows"))
-    rk, bk, sk = f(r.get("raw_span_km")), f(r.get("bronze_span_km")), f(r.get("silver_span_km"))
-    if not r["raw_folder"]:
-        where = f" (UPC found under {r['raw_in_other_cycles']})" if r["raw_in_other_cycles"] else ""
-        base = f"RAW NOT IN S3 for this cycle{where}"
-        return ("RAW_MISSING", base + (" - bronze exists, compare bronze vs silver" if bz_ok else " - no bronze either"))
-    if not r["raw_d2_excels"]:
-        return ("RAW_NO_D2", "raw folder has no Deliverable 2 Excel (roughness) - vendor upload incomplete")
-    if not raw_ok:
-        return ("RAW_D2_UNREADABLE", "Deliverable 2 Excel found but no chainage rows could be read - open raw_sheets.csv")
-
+    if not raw_ok and not bz_ok:
+        why = "raw not in S3 for this cycle" if not r.get("raw_folder") else (
+            "raw folder has no Deliverable 2 Excel" if not r.get("raw_d2_excels") else "raw D2 Excel unreadable")
+        other = f" (UPC found under {r['raw_in_other_cycles']})" if r.get("raw_in_other_cycles") else ""
+        return ("NO_SOURCE", f"{why}{other} and no bronze CA rows - only silver can be checked; vendor must re-share")
+    src = "raw" if raw_ok else "bronze"
+    pre = "" if raw_ok else "(raw missing, bronze used) "
+    sk, ck = f(r.get(f"{src}_span_km")), f(r.get("silver_span_km"))
     if w in ("1", "4"):
-        if rk is not None and rk < 1:
-            return ("SHORT_IN_RAW", f"vendor Excel itself has only {rk} km ({r['raw_rows']} rows) - vendor data problem")
-        if bk is not None and bk < max(1, 0.5 * (rk or 0)):
-            return ("LOST_RAW_TO_BRONZE", f"raw {rk} km but bronze {bk} km - bronze must be re-run")
-        if not bz_ok:
-            return ("NO_BRONZE", f"raw {rk} km but no bronze CA rows - run bronze then silver")
-        if sk is None or sk < max(1, 0.5 * (bk or 0)):
-            return ("LOST_BRONZE_TO_SILVER", f"raw {rk} km, bronze {bk} km, silver {sk} km - silver must be rebuilt")
-        return ("OK_NOW", f"raw {rk} km, bronze {bk} km, silver {sk} km - silver is full now, re-push only")
-
+        if ck is None or ck == 0:
+            return ("NO_SILVER", pre + "silver roughness empty")
+        if sk is not None and sk < 1:
+            return ("SHORT_IN_" + src.upper(), pre + f"{src} itself has only {sk} km ({r.get(src + '_rows')} rows) - vendor data")
+        if src == "raw" and bz_ok and f(r.get("bronze_span_km")) is not None and f(r["bronze_span_km"]) < 0.5 * sk:
+            return ("LOST_RAW_TO_BRONZE", f"raw {sk} km but bronze {r['bronze_span_km']} km - re-run bronze")
+        if ck < 0.5 * (sk or 0):
+            return ("LOST_TO_SILVER", pre + f"{src} {sk} km but silver {ck} km - rebuild silver")
+        return ("SAME_AS_SOURCE", pre + f"{src} {sk} km, silver {ck} km - silver matches its source")
     if w == "2":
-        if r.get("same_raw_file_as") or r.get("same_raw_data_as"):
-            return ("SAME_IN_RAW", "vendor Excel has the same data as " + (r.get("same_raw_file_as") or r.get("same_raw_data_as"))
-                    + " - vendor sent copied files")
-        if r.get("same_bronze_as"):
-            return ("COPIED_RAW_TO_BRONZE", "raw differs but bronze same as " + r["same_bronze_as"] + " - bronze picked wrong files")
-        if r.get("same_silver_as"):
-            return ("COPIED_BRONZE_TO_SILVER", "raw + bronze differ but silver same as " + r["same_silver_as"] + " - silver rebuild")
-        return ("NOT_COPIED_NOW", "raw, bronze and silver all differ from the other surveys now - silver may already be fixed")
-
-    # 3 / 3-other: chainage
-    rf, rt, sf, st_ = f(r.get("raw_from_m")), f(r.get("raw_to_m")), f(r.get("silver_from_m")), f(r.get("silver_to_m"))
-    gaps = f"; raw gaps > 1 km: {r.get('raw_gaps_over_1km')} (max {r.get('raw_max_gap_m')} m)"
+        for col, code, txt in (("same_raw_file_as", "SAME_IN_RAW", "vendor Excel file is identical to"),
+                               ("same_raw_data_as", "SAME_IN_RAW", "vendor Excel data is identical to"),
+                               ("same_bronze_as", "SAME_IN_BRONZE", "bronze data is identical to"),
+                               ("same_silver_as", "SAME_IN_SILVER_ONLY", "only silver is identical to")):
+            if r.get(col):
+                return (code, pre + f"{txt} {r[col]}")
+        return ("NOT_COPIED_NOW", pre + "no other traced survey has the same data now")
+    rf, rt = f(r.get(f"{src}_from_m")), f(r.get(f"{src}_to_m"))
+    sf, st_ = f(r.get("silver_from_m")), f(r.get("silver_to_m"))
+    gaps = f"; {src} gaps > 1 km: {r.get(src + '_gaps_over_1km')} (max {r.get(src + '_max_gap_m')} m)"
+    if None in (sf, st_):
+        return ("NO_SILVER", pre + "silver roughness empty")
     if close(rf, sf, 1000) and close(rt, st_, 1000):
-        return ("SAME_AS_RAW", f"silver chainage {sf:.0f}-{st_:.0f} m = vendor Excel {rf:.0f}-{rt:.0f} m - vendor chainage" + gaps)
-    bf, bt = f(r.get("bronze_from_m")), f(r.get("bronze_to_m"))
-    if close(rf, bf, 1000) and close(rt, bt, 1000):
-        return ("CHANGED_BRONZE_TO_SILVER", f"raw/bronze {rf}-{rt} m but silver {sf}-{st_} m" + gaps)
-    return ("CHANGED_RAW_TO_BRONZE", f"raw {rf}-{rt} m, bronze {bf}-{bt} m, silver {sf}-{st_} m" + gaps)
+        return ("SAME_AS_SOURCE", pre + f"silver {sf:.0f}-{st_:.0f} m = {src} {rf:.0f}-{rt:.0f} m - chainage comes from the vendor data" + gaps)
+    return ("CHANGED_IN_PIPELINE", pre + f"{src} {rf}-{rt} m but silver {sf}-{st_} m" + gaps)
 
 
 def main():
@@ -451,18 +468,21 @@ def main():
                     df.at[i, out] = ", ".join(g.loc[g["k"] != df.at[i, "k"], "lbl"])[:300]
     vv = [verdict(r) if not r.get("error") else ("ERROR", r["error"]) for r in df.to_dict("records")]
     df["verdict"], df["explanation"] = [v[0] for v in vv], [v[1] for v in vv]
-    df["problem_starts_in"] = df["verdict"].map(lambda v: "vendor / raw Excel" if v in (
-        "RAW_MISSING", "RAW_NO_D2", "SHORT_IN_RAW", "SAME_IN_RAW", "SAME_AS_RAW") else
-        "bronze" if v in ("LOST_RAW_TO_BRONZE", "COPIED_RAW_TO_BRONZE", "CHANGED_RAW_TO_BRONZE", "NO_BRONZE") else
-        "silver" if v in ("LOST_BRONZE_TO_SILVER", "COPIED_BRONZE_TO_SILVER", "CHANGED_BRONZE_TO_SILVER") else
-        "none now" if v in ("OK_NOW", "NOT_COPIED_NOW") else "check")
+    df["problem_starts_in"] = df["verdict"].map(lambda v: "vendor data" if v in (
+        "SHORT_IN_RAW", "SHORT_IN_BRONZE", "SAME_IN_RAW", "SAME_IN_BRONZE", "SAME_AS_SOURCE") else
+        "vendor - files missing" if v == "NO_SOURCE" else
+        "bronze" if v == "LOST_RAW_TO_BRONZE" else
+        "silver" if v in ("LOST_TO_SILVER", "SAME_IN_SILVER_ONLY", "CHANGED_IN_PIPELINE", "NO_SILVER") else
+        "none now" if v == "NOT_COPIED_NOW" else "check")
+    df["source_used"] = ["raw" if x else ("bronze" if y else "none") for x, y in
+                         zip(df.get("raw_rows", ""), df.get("bronze_rows", ""))]
     first = ["warning", "zone", "phase", "cycle", "upc", "survey_upc", "verdict", "problem_starts_in", "explanation",
-             "what_looks_wrong", "same_raw_file_as", "same_raw_data_as", "same_bronze_as", "same_silver_as"]
+             "what_looks_wrong", "source_used", "same_raw_file_as", "same_raw_data_as", "same_bronze_as", "same_silver_as"]
     df = df.drop(columns=["k", "lbl"])
     df = df[[c for c in first if c in df] + [c for c in df.columns if c not in first]]
     df.sort_values(["warning", "upc", "phase", "cycle"]).to_csv(os.path.join(a.out, "warn_trace.csv"), index=False)
     pd.DataFrame(files).to_csv(os.path.join(a.out, "files.csv"), index=False)
-    pd.DataFrame(sheets).to_csv(os.path.join(a.out, "raw_sheets.csv"), index=False)
+    pd.DataFrame(sheets).to_csv(os.path.join(a.out, "detail_rows.csv"), index=False)
 
     lines = [f"raw roots: {', '.join(r[:90] for r in roots)}", f"surveys traced: {len(df)}", ""]
     for w, g in df.groupby("warning"):

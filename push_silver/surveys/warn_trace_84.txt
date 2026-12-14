@@ -1,0 +1,85 @@
+# warning	zone	phase	cycle	upc	survey_upc	what_looks_wrong   (warning types 1-4 of the Warnings sheet, 14-Dec)
+1	E	1	1	N/02020/01001/UP	-	Silver has only a 30 m dummy piece - PCI is not real
+1	E	1	1	N/02021/04003/UP	-	Silver has only a 30 m dummy piece - PCI is not real
+1	E	1	1	N/08020/01001/UP	-	Silver has only a 30 m dummy piece - PCI is not real
+1	E	1	1	N/04019/07001/UP	-	Silver has only a 30 m dummy piece - PCI is not real
+1	E	1	1	N/04019/08001/UP	-	Silver has only a 30 m dummy piece - PCI is not real
+2	D	2	1	N/08049/03002/TN	-	Same silver data as N/08047/02001/TN P2C1
+2	E	1	1	N/08035/01001/UP	-	Same silver data as 11 other surveys in other states - data was copied
+2	E	1	1	N/02026/01004/AS	N/02026/03001/AS;N/02026/04001/AS	Same silver data as 11 other surveys in other states - data was copied
+2	E	1	1	N/02026/01004/AS	N/02026/03001/AS;N/02026/04001/AS	Same silver data as 11 other surveys in other states - data was copied
+2	E	1	1	N/02026/06003/AS	N/02026/06001/AS	Same silver data as 11 other surveys in other states - data was copied
+2	B	2	1	N/09011/01001/RJ	N/09011/01002/RJ	Same silver data as N/09011/01002/RJ P2C1
+2	B	2	1	N/09011/01002/RJ	N/09011/01001/RJ	Same silver data as N/09011/01001/RJ P2C1
+2	E	1	1	N/15001/01001/WB	N/04001/26001/WB	Same silver data as 11 other surveys in other states - data was copied
+2	E	1	1	N/02005/04001/UP	-	Same silver data as 11 other surveys in other states - data was copied
+2	E	1	2	N/02005/04001/UP	-	Same silver data as 11 other surveys in other states - data was copied
+2	E	1	1	N/02008/09001/UP	-	Same silver data as N/02005/10002/UP P1C1
+2	E	1	2	N/02021/04003/UP	-	Same silver data as 11 other surveys in other states - data was copied
+2	D	2	1	N/08047/02001/TN	-	Same silver data as N/08049/03002/TN P2C1
+2	E	1	2	N/02023/01002/BR	-	Same silver data as 11 other surveys in other states - data was copied
+2	E	1	1	N/08067/03001/BR	-	Same silver data as 11 other surveys in other states - data was copied
+2	E	1	2	N/04010/11001/JH	-	Same silver data as 11 other surveys in other states - data was copied
+2	E	1	2	N/08008/08001/JH	-	Same silver data as 11 other surveys in other states - data was copied
+2	D	1	2	N/04002/20002/KL	-	Same silver data as N/04002/20005/KL P1C2
+2	D	1	2	N/04002/20005/KL	-	Same silver data as N/04002/20002/KL P1C2
+2	E	1	1	N/02005/10002/UP	N/02005/10001/UP	Same silver data as N/02008/09001/UP P1C1
+2	E	1	1	N/08050/01003/UP	N/08050/01001/UP	Same silver data as 11 other surveys in other states - data was copied
+2	D	1	2	N/04007/15001/AP	-	Same silver data as N/04007/16001/AP P1C2
+2	D	1	2	N/04007/16001/AP	-	Same silver data as N/04007/15001/AP P1C2
+3	D	2	1	N/04002/03001/KA	-	Chainage jumps: about 93 km of data spread over km 2-358
+3	C	2	1	N/04006/05002/MP	-	Chainage jumps: about 18 km of data spread over km 106-159
+3	C	1	3	N/04019/01003/MP	N/04019/01001/MP;N/04019/02001/MP	Chainage km 813-1429 does not match the other cycle(s) of this road
+3	C	1	3	N/04019/01003/MP	N/04019/01001/MP;N/04019/02001/MP	Chainage jumps: about 151 km of data spread over km 813-1429
+3	C	1	3	N/04019/01003/MP	N/04019/01001/MP;N/04019/02001/MP	Chainage km 813-1429 does not match the other cycle(s) of this road
+3	C	1	3	N/04019/01003/MP	N/04019/01001/MP;N/04019/02001/MP	Chainage jumps: about 151 km of data spread over km 813-1429
+3	C	1	3	N/04019/03001/MP	-	Chainage km 725-813 does not match the other cycle(s) of this road
+3	C	1	2	N/04028/02001/MP	-	Chainage km 78-130 does not match the other cycle(s) of this road
+3	E	1	2	N/04001/27001/OR	-	Chainage jumps: about 106 km of data spread over km 0-415
+3	A	1	1	N/03008/04005/HR	N/03008/04001/HR	Chainage jumps: about 72 km of data spread over km -0-293
+3	A	1	2	N/03008/04005/HR	N/03008/04001/HR	Chainage jumps: about 72 km of data spread over km 0-293
+3	A	3	1	N/03008/04005/HR	-	Chainage jumps: about 71 km of data spread over km 0-293
+3	A	1	1	N/04032/02006/HR	N/04032/02004/HR	Chainage jumps: about 101 km of data spread over km 1-183
+3	A	1	2	N/04032/02006/HR	N/04032/02004/HR	Chainage jumps: about 100 km of data spread over km 0-183
+3	A	3	1	N/04032/02006/HR	-	Chainage jumps: about 99 km of data spread over km 0-182
+3	A	3	1	N/05012/02021/PB	-	Chainage km 69-111 does not match the other cycle(s) of this road
+3	D	1	1	N/08049/01001/TN	-	Chainage km -0-39 does not match the other cycle(s) of this road
+3	D	1	2	N/08049/01001/TN	-	Chainage km 191-230 does not match the other cycle(s) of this road
+3	A	2	1	N/08035/04017/UK	-	Chainage jumps: about 44 km of data spread over km 0-360
+3	A	1	1	N/08056/04001/UK	-	Chainage jumps: about 55 km of data spread over km 20-185
+3	A	1	2	N/08056/04001/UK	-	Chainage jumps: about 56 km of data spread over km 20-185
+3	A	2	1	N/02001/19004/DL	-	Chainage jumps: about 5 km of data spread over km 28-38
+3	A	1	1	N/05006/01002/HR	-	Chainage km -0-3 does not match the other cycle(s) of this road
+3	E	1	1	N/02026/06003/AS	N/02026/06001/AS	Chainage km 3-62 does not match the other cycle(s) of this road
+3	E	1	2	N/02026/06003/AS	-	Chainage km 1013-1040 does not match the other cycle(s) of this road
+3	D	1	1	N/04005/12001/TS	-	Chainage jumps: about 49 km of data spread over km 40-230
+3	B	3	1	N/02001/06001/RJ	-	Chainage km 347-472 does not match the other cycle(s) of this road
+3	B	1	1	N/02017/03001/RJ	-	Chainage km 0-264 does not match the other cycle(s) of this road
+3	B	1	1	N/02017/03001/RJ	-	Chainage jumps: about 120 km of data spread over km 0-264
+3	B	2	1	N/03004/01001/RJ	-	Chainage jumps: about 93 km of data spread over km 0-396
+3	B	1	1	N/04003/10009/RJ	-	Chainage jumps: about 29 km of data spread over km 25-225
+3	A	2	1	N/02006/05001/JK	-	Chainage jumps: about 40 km of data spread over km 67-150
+3	E	1	1	N/02008/02001/UP	-	Chainage km 0-33 does not match the other cycle(s) of this road
+3	E	1	2	N/02008/02001/UP	-	Chainage km 1025-1058 does not match the other cycle(s) of this road
+3	E	1	1	N/02008/09001/UP	-	Chainage km 245-318 does not match the other cycle(s) of this road
+3	E	1	2	N/02008/09001/UP	-	Chainage km 1269-1319 does not match the other cycle(s) of this road
+3	E	1	1	N/02008/10001/UP	-	Chainage km 1319-1368 does not match the other cycle(s) of this road
+3	E	1	2	N/02008/10001/UP	-	Chainage km 50-99 does not match the other cycle(s) of this road
+3	C	1	2	N/06039/01005/MH	-	Chainage km 0-4 does not match the other cycle(s) of this road
+3	E	1	1	N/08067/03001/BR	-	Chainage km 3-62 does not match the other cycle(s) of this road
+3	E	1	2	N/08067/03001/BR	-	Chainage km 77-125 does not match the other cycle(s) of this road
+3	A	2	1	N/08021/03002/HP	-	Chainage jumps: about 32 km of data spread over km 0-182
+3	A	2	2	N/08021/03002/HP	-	Chainage jumps: about 38 km of data spread over km 0-182
+3	A	2	1	N/08021/03003/HP	-	Chainage jumps: about 50 km of data spread over km 0-158
+3	E	1	2	N/02005/09002/UP	N/02005/09001/UP	Chainage jumps: about 32 km of data spread over km 0-62
+3	E	1	1	N/02005/10002/UP	N/02005/10001/UP	Chainage km 245-318 does not match the other cycle(s) of this road
+3	E	1	2	N/02005/10002/UP	N/02005/10001/UP	Chainage km 0-16 does not match the other cycle(s) of this road
+3	E	1	1	N/08050/01003/UP	N/08050/01001/UP	Chainage km 3-62 does not match the other cycle(s) of this road
+3	E	1	2	N/08050/01003/UP	-	Chainage km 124-180 does not match the other cycle(s) of this road
+3	D	1	2	N/02004/23002/AP	-	Chainage jumps: about 30 km of data spread over km 0-1076
+3	D	1	1	N/04027/03004/AP	N/04027/03001/AP	Chainage km 371-418 does not match the other cycle(s) of this road
+3	D	1	2	N/04027/03004/AP	N/04027/03001/AP	Chainage km 172-220 does not match the other cycle(s) of this road
+3	D	1	2	N/08006/02001/AP	-	Chainage jumps: about 114 km of data spread over km 0-323
+4	A	2	1	N/02007/08001/PB	-	Only 0.65 km in silver
+4	A	2	1	N/02001/01005/HR	-	Only 1.272 km in silver
+4	C	1	2	N/04005/08001/MH	-	Only 0.71 km in silver

@@ -550,8 +550,8 @@ def replay_db(from_dir, surveys, engine, schema, apply, log=print):
 
 def main(argv=None):
     import time
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    if hasattr(sys.stdout, "reconfigure"):          # line by line also through | tee (live progress)
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0], formatter_class=argparse.RawDescriptionHelpFormatter,
                                 epilog="\n".join(__doc__.split("\n")[1:]))
     p.add_argument("--surveys", required=True, help="list file: zone phase cycle upc [survey upc] per line")

@@ -137,6 +137,15 @@ def run_project(args, steps, project_dir=None):
         if audit is not None and len(audit):
             os.makedirs(os.path.join(prj.out_dir, 'dq'), exist_ok=True)
             audit.assign(upc=prj.upc).to_csv(os.path.join(prj.out_dir, 'dq', 'lane_correction_audit.csv'), index=False)
+        if getattr(config, 'LANE_CORRECTION', False) and audit is not None:
+            # marker: this silver already has the lane correction (tools/patch_lane_correction_s3.py skips it)
+            import json
+            from datetime import datetime as _dt
+            os.makedirs(prj.out_dir, exist_ok=True)
+            with open(os.path.join(prj.out_dir, 'lane_correction.json'), 'w', encoding='utf-8') as fh:
+                json.dump({'lane_correction': True, 'by': 'silver run', 'at': _dt.now().isoformat(timespec='seconds'),
+                           'params': config.LANE_CORRECTION_PARAMS,
+                           'rows_moved': int(audit['rows_moved'].fillna(0).sum())}, fh)
 
         print("\nSources used:")
         for k, v in prj.sources_used.items():

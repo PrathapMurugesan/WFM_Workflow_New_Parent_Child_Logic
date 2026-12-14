@@ -233,6 +233,11 @@ def test_patch_of_old_silver_equals_a_corrected_silver_run(tmp_path):
         rep = pt.main(["--surveys", str(lst), "--silver-root", str(tmp_path / "patched"), "--bronze-root", _local_bronze(),
                        "--out", str(tmp_path / "rep"), "--apply"])
     assert rep["status"].tolist() == ["PATCHED"] and int(rep["ambiguous_values"].iloc[0]) == 0
+    with contextlib.redirect_stdout(io.StringIO()):                # a second run never corrects twice
+        again = pt.main(["--surveys", str(lst), "--silver-root", str(tmp_path / "patched"), "--bronze-root",
+                         _local_bronze(), "--out", str(tmp_path / "rep2"), "--apply"])
+    assert again["status"].tolist() == ["ALREADY_CORRECTED"]
+    assert (tmp_path / "s1" / "Zone=D/Phase=2/Cycle=1/UPC=N_04018_05004_AP" / "lane_correction.json").is_file()
     sub = Path("Zone=D/Phase=2/Cycle=1/UPC=N_04018_05004_AP")
     coord = re.compile(r"(lat|long|latitude|longitude)$")
     for f in (tmp_path / "patched" / sub).rglob("*.parquet"):

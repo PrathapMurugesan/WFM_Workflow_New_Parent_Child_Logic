@@ -12,6 +12,9 @@ parquet of the survey folder and moves the folder to UPC=<master upc>:
                      3. read every new file back: same rows as the old one, no cell with the old upc
                      4. only if 3 passed: delete the old folder (it stays in the backup)
                      A failure in 1-3 stops that survey before anything is deleted.
+  target folder already there: blocked, with a per-file compare (rows, same ids) of the target vs the rewritten
+                     old folder. --replace-target backs the target up to <backup>/<stamp>/replaced_target/ and
+                     replaces it (with --apply), then continues as above.
 
   python tools/rekey_silver_s3.py                                   # dry run, all re-keyed surveys
   python tools/rekey_silver_s3.py --only "N/04014/08001/MH-RCW" --phase 1 --cycle 1
@@ -143,7 +146,29 @@ def find_folder(st, zone, ph, cy, upc):
     return hits[0] if hits else None
 
 
-def one(st, zone, ph, cy, old, new, apply, stamp, log):
+def compare(st, existing, dst, out):
+    """Existing target files vs the rewritten old folder: rows and ids per file."""
+    rows = []
+    rel_new = {k[len(dst):]: v for k, v in out.items()}
+    for k in sorted(set(existing) | {dst + r for r in rel_new}):
+        rel = k[len(dst):]
+        r = {"file": rel, "in_target": k in existing, "in_old": rel in rel_new}
+        if rel.endswith(".parquet"):
+            t = pd.read_parquet(io.BytesIO(st.get(k))) if k in existing else None
+            n = pd.read_parquet(io.BytesIO(rel_new[rel][0])) if rel in rel_new else None
+            r["target_rows"] = None if t is None else len(t)
+            r["old_rows"] = None if n is None else len(n)
+            if t is not None and n is not None and "id" in t.columns and "id" in n.columns:
+                ti, ni = set(t["id"].astype(str)), set(n["id"].astype(str))
+                r["same_ids"] = ti == ni
+                r["ids_only_target"] = len(ti - ni); r["ids_only_old"] = len(ni - ti)
+            if t is not None and "id" in t.columns and len(t):
+                r["target_sample_id"] = str(t["id"].iloc[0])
+        rows.append(r)
+    return pd.DataFrame(rows)
+
+
+def one(st, zone, ph, cy, old, new, apply, stamp, log, replace_target=False):
     head = f"{old} P{ph}C{cy} (zone {zone}) -> {new}"
     print(f"\n{'=' * 100}\n{head}", flush=True)
     src = find_folder(st, zone, ph, cy, old)
@@ -158,19 +183,32 @@ def one(st, zone, ph, cy, old, new, apply, stamp, log):
     if not keys:
         print("   old folder is empty (already moved?)"); rec["status"] = "NO_SOURCE"; return rec
     print(f"   from s3://{BUCKET}/{src}  ({len(keys)} files)\n   to   s3://{BUCKET}/{dst}")
-    if existing:
-        print(f"   BLOCKED: target folder already has {len(existing)} files, e.g. {existing[:3]}")
-        rec["status"] = "BLOCKED_TARGET_EXISTS"; return rec
     out, rows = {}, []
     for k in keys:
         rel = k[len(src):]
         data, info = rewrite(st.get(k), rel, old, new)
         out[dst + rel] = (data, k, info)
         rows.append({"file": rel, **info})
+    if existing:
+        print(f"   TARGET FOLDER ALREADY EXISTS ({len(existing)} files) - compare with the rewritten old folder:")
+        print(compare(st, existing, dst, out).to_string(index=False))
+        rec["target_files"] = existing
+        if not replace_target:
+            print("   BLOCKED (nothing written). Rerun with --replace-target to back up and replace the target folder.")
+            rec["status"] = "BLOCKED_TARGET_EXISTS"; return rec
     print(pd.DataFrame(rows).to_string(index=False))
     rec["files"] = rows
     if not apply:
-        rec["status"] = "DRY_RUN"; return rec
+        rec["status"] = "DRY_RUN" + ("_WOULD_REPLACE_TARGET" if existing else ""); return rec
+    if existing:
+        bt = f"{BACKUP}/{stamp}/replaced_target/{dst}"
+        for k in existing:
+            st.copy(k, bt + k[len(dst):])
+        if len(st.list(bt)) != len(existing):
+            rec["status"] = "FAILED_BACKUP"; print("   FAILED: target backup incomplete - nothing written"); return rec
+        st.delete(existing)
+        rec["target_backup"] = bt
+        print(f"   existing target backed up to s3://{BUCKET}/{bt} and removed")
     bk = f"{BACKUP}/{stamp}/{src}"
     for k in keys:
         st.copy(k, bk + k[len(src):])
@@ -199,6 +237,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--only"); ap.add_argument("--phase", type=int); ap.add_argument("--cycle", type=int)
     ap.add_argument("--apply", action="store_true", help="backup, write, verify, delete old (default: dry run)")
+    ap.add_argument("--replace-target", action="store_true",
+                    help="if the master-upc folder already exists: back it up, then replace it (default: block)")
     ap.add_argument("--local", help=argparse.SUPPRESS)          # tests: a local folder instead of the bucket
     ap.add_argument("--log", default="rekey_silver_s3.json")
     a = ap.parse_args()
@@ -210,7 +250,7 @@ def main():
     st = LocalStore(a.local) if a.local else S3Store(BUCKET)
     stamp = time.strftime("%Y%m%d_%H%M%S")
     print(f"MODE: {'APPLY' if a.apply else 'DRY RUN (nothing written)'}   surveys: {len(todo)}")
-    recs = [one(st, *s, apply=a.apply, stamp=stamp, log=a.log) for s in todo]
+    recs = [one(st, *s, apply=a.apply, stamp=stamp, log=a.log, replace_target=a.replace_target) for s in todo]
     Path(a.log).write_text(json.dumps(recs, indent=1, default=str))
     print("\nsummary: " + ", ".join(f"{k} {v}" for k, v in pd.Series([r["status"] for r in recs]).value_counts().items())
           + f"   log: {a.log}")

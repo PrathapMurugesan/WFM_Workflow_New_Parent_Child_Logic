@@ -19,6 +19,8 @@ import argparse
 import io
 import re
 import sys
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 import boto3
@@ -70,8 +72,28 @@ def has(series, needles, exclude=()):
     return int(m.sum())
 
 
-def check(s3, c, sch, tcols, master_ids, zone, ph, cy, old, new):
-    print(f"\n{'=' * 100}\n{old} P{ph}C{cy} (zone {zone})  ->  {new}")
+def like_prefixes(upc, ph, cy):
+    """LIKE patterns for the survey ids: {UPC}_P1_C1_... and {UPC}_P1C1_... (_ and % escaped)."""
+    u = und(upc).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return [f"{u}\\_P{ph}\\_C{cy}\\_%", f"{u}\\_P{ph}C{cy}\\_%"]
+
+
+def db_table(engine, sch, t, sel, pats):
+    """One query per table, by id prefix (old and new upc together), on its own connection."""
+    t0 = time.time()
+    with engine.connect() as c:
+        c.execute(text("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY"))
+        c.execute(text("SET statement_timeout = '1800s'"))
+        cols = ", ".join(f'"{x}"::text AS "{x}"' for x in dict.fromkeys(["upc_code"] + sel))
+        sql = f'SELECT {cols} FROM {sch}."{t}" WHERE id::text LIKE ANY(CAST(:p AS text[]))'
+        plan = " ".join(r[0] for r in c.execute(text("EXPLAIN " + sql), {"p": pats}))
+        d = pd.read_sql(text(sql), c, params={"p": pats})
+    how = "index" if re.search(r"Index|Bitmap", plan) else "full scan"
+    return t, d, f"{time.time() - t0:.0f}s {how}"
+
+
+def check(s3, engine, sch, tcols, master_ids, zone, ph, cy, old, new, workers=4):
+    print(f"\n{'=' * 100}\n{old} P{ph}C{cy} (zone {zone})  ->  {new}", flush=True)
     folder = s3_folder(s3, zone, ph, cy, old)
     print(f"S3 silver folder: s3://{BUCKET}/{folder}" if folder else "S3 silver folder: NOT FOUND")
     s3_tables = {}
@@ -80,9 +102,18 @@ def check(s3, c, sch, tcols, master_ids, zone, ph, cy, old, new):
             for o in page.get("Contents", []):
                 if o["Key"].endswith(".parquet"):
                     s3_tables[Path(o["Key"]).stem] = o["Key"]
-    rx = f"^{re.escape(und(new))}_P{ph}_?C{cy}_"
+    tables = sorted(set(s3_tables) | {t for t, cs in tcols.items() if "upc_code" in cs and t.startswith(("master_", "geometry_"))})
+    pats = like_prefixes(new, ph, cy) + like_prefixes(old, ph, cy)
+    db_tabs = [t for t in tables if {"upc_code", "id"} <= tcols.get(t, set())]
+    got = {}
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        futs = [ex.submit(db_table, engine, sch, t, [x for x in COLUMNS if x in tcols[t]], pats) for t in db_tabs]
+        for f in as_completed(futs):
+            t, d, info = f.result()
+            got[t] = (d, info)
+            print(f"   db {t:<30} {len(d):>9,} rows  {info}", flush=True)
     rows, bad = [], 0
-    for t in sorted(set(s3_tables) | {t for t, cs in tcols.items() if "upc_code" in cs and t.startswith(("master_", "geometry_"))}):
+    for t in tables:
         r = {"table": t}
         cols_db = tcols.get(t, set())
         if t in s3_tables:
@@ -91,13 +122,12 @@ def check(s3, c, sch, tcols, master_ids, zone, ph, cy, old, new):
             present = [x for x in COLUMNS if x in d.columns]
             r["s3_old_upc_cells"] = sum(has(d[x], forms(old)) for x in present)
             r["s3_sample_id"] = str(d["id"].iloc[0]) if "id" in d.columns and len(d) else ""
-        if "upc_code" in cols_db:
-            r["db_rows_old_upc"] = c.execute(text(f'SELECT count(*) FROM {sch}."{t}" WHERE upc_code = ANY(:v)'),
-                                             {"v": forms(old)}).scalar()
+        if t in got:
             sel = [x for x in COLUMNS if x in cols_db]
-            d = pd.read_sql(text(f'SELECT {", ".join(chr(34) + x + chr(34) + "::text AS " + x for x in sel)} '
-                                 f'FROM {sch}."{t}" WHERE upc_code = ANY(:v) AND id::text ~ :rx'), c,
-                            params={"v": forms(new), "rx": rx})
+            dall, r["db_time"] = got[t]
+            ucode = dall["upc_code"].map(key)
+            r["db_rows_old_upc"] = int((ucode == key(old)).sum())
+            d = dall[ucode == key(new)]
             r["db_rows_new_upc"] = len(d)
             old_cells = {x: has(d[x], forms(old)) for x in sel}
             # new upc text that is not just the start of the old one (N_04014_08001_MH inside N_04014_08001_MH-RCW)
@@ -114,7 +144,7 @@ def check(s3, c, sch, tcols, master_ids, zone, ph, cy, old, new):
             r["result"] = "OK" if ok else "CHECK"
             bad += not ok
         elif t in s3_tables:
-            r["result"] = "no upc_code col in DB" if t in tcols else "not a DB table"
+            r["result"] = "no upc_code/id col in DB" if t in tcols else "not a DB table"
         if len(r) > 1:
             rows.append(r)
     res = pd.DataFrame(rows)
@@ -129,6 +159,7 @@ def main():
     ap.add_argument("--only", help="old upc of one survey (default: all re-keyed surveys)")
     ap.add_argument("--phase", type=int); ap.add_argument("--cycle", type=int)
     ap.add_argument("--out", default="upc_rekey_check.csv")
+    ap.add_argument("--workers", type=int, default=4, help="tables queried at the same time (default 4)")
     a = ap.parse_args()
     todo = [s for s in SURVEYS if (not a.only or key(s[3]) == key(a.only))
             and (a.phase is None or s[1] == a.phase) and (a.cycle is None or s[2] == a.cycle)]
@@ -137,13 +168,14 @@ def main():
     pd.set_option("display.width", 250); pd.set_option("display.max_columns", 30); pd.set_option("display.max_colwidth", 60)
     s3 = boto3.client("s3")
     db = config.load_db_settings(); sch = db.schema
-    with config.get_engine(db).connect() as c:
+    engine = config.get_engine(db)
+    with engine.connect() as c:
         c.execute(text("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY"))
         cols = pd.read_sql(text("SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = :s"),
                            c, params={"s": sch})
         tcols = cols.groupby("table_name")["column_name"].apply(set).to_dict()
         master_ids = {str(x) for x in pd.read_sql(text(f"SELECT id FROM {sch}.master_upc_project"), c)["id"]}
-        out = pd.concat([check(s3, c, sch, tcols, master_ids, *s) for s in todo])
+    out = pd.concat([check(s3, engine, sch, tcols, master_ids, *s, workers=a.workers) for s in todo])
     out.to_csv(a.out, index=False)
     print(f"\nsummary: {(out['result'] == 'OK').sum()} OK / {(out['result'] == 'CHECK').sum()} CHECK   file: {a.out}")
 

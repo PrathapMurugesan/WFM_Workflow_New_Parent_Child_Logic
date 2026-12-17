@@ -1,0 +1,192 @@
+"""Make S3 silver carry exactly the ids prod has, for surveys whose push changed the ids on the way in.
+
+push.py can rewrite ids while pushing (--upc: other UPC; --prefix-ids: {UPC} -> {UPC}_P{p}C{c}); the S3 silver
+then keeps the old ids and no longer matches prod / udm_defect_reference. Per survey this tool:
+  1. reads the silver folder (found by its UPC, letters/digits only)
+  2. applies the push transforms: --upc rewrite (dhms_push.upc_override) when the DB upc differs, and
+     --prefix-ids (dhms_push.id_prefix) - "auto" tries without and with the prefix and keeps the one that matches
+  3. compares, per table, the transformed silver ids (and defect_id) with the ids prod has for that survey
+  4. --apply, only if EVERY table matches prod exactly: backup the folder, write the transformed files
+     (to UPC=<db upc> when the upc changes, else in place), read back, then delete the old folder if renamed
+Nothing is written in the dry run or when any table does not match.
+
+  python tools/align_silver_to_db.py                       # dry run, all surveys below
+  python tools/align_silver_to_db.py --only N/05035/02001/PB --phase 1 --cycle 1
+  python tools/align_silver_to_db.py --apply
+Needs .env for prod (read only) and S3 access.
+"""
+
+import argparse
+import io
+import json
+import re
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import pandas as pd
+from sqlalchemy import text
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "push_silver"))
+sys.path.insert(0, str(ROOT / "tools"))
+from dhms_push import config  # noqa: E402
+from dhms_push.id_prefix import prefix_ids  # noqa: E402
+from dhms_push.upc_override import override_upc  # noqa: E402
+from check_upc_rekey import key, und  # noqa: E402
+from rekey_silver_s3 import BACKUP, BUCKET, SILVER, LocalStore, S3Store, find_folder, rewrite  # noqa: E402
+
+# (zone, phase, cycle, upc in the silver folder, upc in prod)
+SURVEYS = [
+    ("A", 1, 1, "N/01007/04002/DL", "N/01007/04001/DL"), ("A", 1, 2, "N/01007/04002/DL", "N/01007/04001/DL"),
+    ("A", 1, 1, "N/05035/02001/PB", "N/05035/02001/PB"), ("A", 1, 2, "N/05035/02001/PB", "N/05035/02001/PB"),
+    ("B", 1, 1, "N_02017_04002_RJ_N_02017_04003_GJ", "N/02017/04002/RJ"),
+]
+SILVER_TO_DB = {name: table for table, name, _ in config.TARGETS}
+
+
+def like_any(upc, ph, cy):
+    u = und(upc).upper().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return [f"%{u}\\_P{ph}\\_C{cy}%", f"%{u}\\_P{ph}C{cy}%"]
+
+
+def db_ids(engine, sch, table, cols, pats):
+    """{column: set of values} of the survey's rows in prod (ids matched anywhere in the id)."""
+    want = [c for c in ("id", "defect_id") if c in cols]
+    with engine.connect() as c:
+        c.execute(text("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY"))
+        c.execute(text("SET statement_timeout = '1800s'"))
+        d = pd.read_sql(text(f'SELECT {", ".join(chr(34) + x + chr(34) + "::text AS " + x for x in want)} '
+                             f'FROM {sch}."{table}" WHERE id::text LIKE ANY(CAST(:p AS text[]))'), c, params={"p": pats})
+    return {x: set(d[x].dropna()) for x in want}
+
+
+def transformed(frames, silver_upc, db_upc, ph, cy, prefix):
+    out = {t: df.copy() for t, df in frames.items()}
+    if key(silver_upc) != key(db_upc):
+        override_upc(out, silver_upc, db_upc)
+    if prefix:
+        prefix_ids(out, {"upc": db_upc, "phase": ph, "cycle": cy})
+    return out
+
+
+def compare(frames, prod, cols_of):
+    rows, ok = [], True
+    for t, df in frames.items():
+        dbt = SILVER_TO_DB.get(t)
+        if dbt not in prod:
+            continue
+        r = {"silver_table": t, "db_table": dbt, "silver_rows": len(df)}
+        for c in ("id", "defect_id"):
+            if c in df.columns and c in prod[dbt]:
+                s, p = set(df[c].dropna().astype(str)), prod[dbt][c]
+                r[f"{c}_match"] = s == p
+                r[f"{c}_only_silver"] = len(s - p); r[f"{c}_only_db"] = len(p - s)
+                ok &= s == p
+        rows.append(r)
+    return pd.DataFrame(rows), ok
+
+
+def one(st, engine, sch, tcols, zone, ph, cy, silver_upc, db_upc, mode, apply, stamp):
+    head = f"{silver_upc} P{ph}C{cy} (zone {zone}) -> prod {db_upc}"
+    print(f"\n{'=' * 100}\n{head}", flush=True)
+    rec = {"survey": head}
+    src = find_folder(st, zone, ph, cy, silver_upc)
+    if not src:
+        print("   silver folder not found"); rec["status"] = "NO_SOURCE"; return rec
+    dst = f"{SILVER}/Zone={zone}/Phase={ph}/Cycle={cy}/UPC={und(db_upc).upper()}/"
+    keys = st.list(src)
+    print(f"   silver s3://{BUCKET}/{src} ({len(keys)} files)")
+    frames, fkey, other = {}, {}, {}
+    for k in keys:
+        rel = k[len(src):]
+        if rel.endswith(".parquet") and Path(rel).stem in SILVER_TO_DB and Path(rel).stem not in frames:
+            frames[Path(rel).stem] = pd.read_parquet(io.BytesIO(st.get(k))); fkey[Path(rel).stem] = rel
+        else:
+            other[rel] = k
+    pats = like_any(db_upc, ph, cy)
+    tabs = {SILVER_TO_DB[t] for t in frames if SILVER_TO_DB[t] in tcols and "id" in tcols[SILVER_TO_DB[t]]}
+    t0 = time.time()
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        prod = dict(zip(tabs, ex.map(lambda t: db_ids(engine, sch, t, tcols[t], pats), tabs)))
+    print(f"   prod ids read for {len(prod)} tables in {time.time() - t0:.0f}s")
+    tries = [False, True] if mode == "auto" else [mode == "on"]
+    best = None
+    for pre in tries:
+        tf = transformed(frames, silver_upc, db_upc, ph, cy, pre)
+        res, ok = compare(tf, prod, tcols)
+        print(f"   transform: {'--upc + ' if key(silver_upc) != key(db_upc) else ''}{'prefix-ids' if pre else 'no prefix'}"
+              f" -> {'ALL TABLES MATCH PROD' if ok else 'mismatch'}")
+        if best is None or ok:
+            best = (pre, tf, res, ok)
+        if ok:
+            break
+    pre, tf, res, ok = best
+    print(res.to_string(index=False))
+    sample = next((df["id"].iloc[0] for df in frames.values() if "id" in df.columns and len(df)), "")
+    sample_t = next((df["id"].iloc[0] for df in tf.values() if "id" in df.columns and len(df)), "")
+    print(f"   sample id: {sample}  ->  {sample_t}")
+    rec.update(prefix=pre, compare=res.to_dict("records"))
+    if not ok:
+        print("   NOT WRITTEN: silver after the push transforms does not equal prod (see *_only_* counts)")
+        rec["status"] = "MISMATCH"; return rec
+    if not apply:
+        rec["status"] = "DRY_RUN_MATCH"; return rec
+    rename = src != dst
+    if rename and st.list(dst):
+        print(f"   BLOCKED: {dst} already has files"); rec["status"] = "BLOCKED_TARGET_EXISTS"; return rec
+    bk = f"{BACKUP}/align_{stamp}/{src}"
+    for k in keys:
+        st.copy(k, bk + k[len(src):])
+    if len(st.list(bk)) != len(keys):
+        print("   FAILED backup - nothing written"); rec["status"] = "FAILED_BACKUP"; return rec
+    print(f"   backup: s3://{BUCKET}/{bk}")
+    written = {}
+    for t, df in tf.items():
+        buf = io.BytesIO(); df.to_parquet(buf, index=False)
+        nk = dst + fkey[t]
+        st.put(nk, buf.getvalue()); written[nk] = len(df)
+    if rename:                                   # other files move along, with the upc replaced
+        for rel, k in other.items():
+            data, _ = rewrite(st.get(k), rel, silver_upc, db_upc)
+            st.put(dst + rel, data)
+    bad = [nk for nk, n in written.items() if len(pd.read_parquet(io.BytesIO(st.get(nk)))) != n]
+    if bad:
+        print(f"   FAILED verify: {bad}"); rec["status"] = "FAILED_VERIFY"; return rec
+    if rename:
+        st.delete(keys)
+    rec.update(status="DONE", backup=bk, dst=dst)
+    print(f"   written to s3://{BUCKET}/{dst} and verified{' - old folder deleted (kept in backup)' if rename else ''}")
+    return rec
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--only"); ap.add_argument("--phase", type=int); ap.add_argument("--cycle", type=int)
+    ap.add_argument("--prefix", choices=["auto", "on", "off"], default="auto")
+    ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--local", help=argparse.SUPPRESS)
+    ap.add_argument("--log", default="align_silver_to_db.json")
+    a = ap.parse_args()
+    todo = [s for s in SURVEYS if (not a.only or key(s[3]) == key(a.only))
+            and (a.phase is None or s[1] == a.phase) and (a.cycle is None or s[2] == a.cycle)]
+    if not todo:
+        sys.exit("no survey matches")
+    pd.set_option("display.width", 250); pd.set_option("display.max_columns", 20)
+    st = LocalStore(a.local) if a.local else S3Store(BUCKET)
+    db = config.load_db_settings(); engine = config.get_engine(db)
+    with engine.connect() as c:
+        cols = pd.read_sql(text("SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = :s"),
+                           c, params={"s": db.schema})
+    tcols = cols.groupby("table_name")["column_name"].apply(set).to_dict()
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    print(f"MODE: {'APPLY' if a.apply else 'DRY RUN (nothing written)'}   surveys: {len(todo)}")
+    recs = [one(st, engine, db.schema, tcols, *s, mode=a.prefix, apply=a.apply, stamp=stamp) for s in todo]
+    Path(a.log).write_text(json.dumps(recs, indent=1, default=str))
+    print("\nsummary: " + ", ".join(f"{k} {v}" for k, v in pd.Series([r["status"] for r in recs]).value_counts().items())
+          + f"   log: {a.log}")
+
+
+if __name__ == "__main__":
+    main()

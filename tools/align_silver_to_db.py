@@ -85,21 +85,29 @@ def transformed(frames, silver_upc, db_upc, ph, cy, prefix):
     return out
 
 
+ONE_PER_UPC = {"geometry_parent"}      # prod keeps one row per UPC: the cycle pushed last holds it
+
+
 def compare(frames, prod):
-    rows, ok = [], True
+    rows, ok, examples = [], True, []
     for t, df in frames.items():
         dbt = SILVER_TO_DB.get(t)
         if dbt not in prod:
             continue
         r = {"silver_table": t, "db_table": dbt, "silver_rows": len(df)}
+        if dbt in ONE_PER_UPC and not prod[dbt].get("id"):
+            r["note"] = "prod row held by another cycle of this UPC - not compared"
+            rows.append(r); continue
         for c in ("id", "defect_id"):
             if c in df.columns and c in prod[dbt]:
                 s, p = set(df[c].dropna().astype(str)), prod[dbt][c]
                 r[f"{c}_match"] = s == p
                 r[f"{c}_only_silver"] = len(s - p); r[f"{c}_only_db"] = len(p - s)
                 ok &= s == p
+                if s != p:
+                    examples.append((dbt, c, sorted(s - p)[:3], sorted(p - s)[:3]))
         rows.append(r)
-    return pd.DataFrame(rows), ok
+    return pd.DataFrame(rows), ok, examples
 
 
 def one(st, bulk, zone, ph, cy, silver_upc, db_upc, mode, apply, stamp):
@@ -130,15 +138,17 @@ def one(st, bulk, zone, ph, cy, silver_upc, db_upc, mode, apply, stamp):
     best = None
     for pre in tries:
         tf = transformed(frames, silver_upc, db_upc, ph, cy, pre)
-        res, ok = compare(tf, prod)
+        res, ok, ex = compare(tf, prod)
         print(f"   transform: {'--upc + ' if key(silver_upc) != key(db_upc) else ''}{'prefix-ids' if pre else 'no prefix'}"
               f" -> {'ALL TABLES MATCH PROD' if ok else 'mismatch'}")
         if best is None or ok:
-            best = (pre, tf, res, ok)
+            best = (pre, tf, res, ok, ex)
         if ok:
             break
-    pre, tf, res, ok = best
+    pre, tf, res, ok, ex = best
     print(res.to_string(index=False))
+    for dbt, c, only_s, only_p in ex[:6]:
+        print(f"   e.g. {dbt}.{c}: silver {only_s}\n        {' ' * len(dbt + c)}   prod   {only_p}")
     sample = next((df["id"].iloc[0] for df in frames.values() if "id" in df.columns and len(df)), "")
     sample_t = next((df["id"].iloc[0] for df in tf.values() if "id" in df.columns and len(df)), "")
     print(f"   sample id: {sample}  ->  {sample_t}")
@@ -182,6 +192,8 @@ def main():
     ap.add_argument("--prefix", choices=["auto", "on", "off"], default="auto")
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--workers", type=int, default=6, help="prod tables read at the same time")
+    ap.add_argument("--cache", default="/root/align_cache",
+                    help="keep the prod reads here and reuse them on the next run ('' = off; delete to re-read)")
     ap.add_argument("--local", help=argparse.SUPPRESS)
     ap.add_argument("--log", default="align_silver_to_db.json")
     a = ap.parse_args()
@@ -205,9 +217,20 @@ def main():
     tables = sorted({t for t in SILVER_TO_DB.values() if "id" in tcols.get(t, set())})
     print(f"reading {len(tables)} prod tables once for {len(upcs)} upc(s), {a.workers} at a time ...", flush=True)
     bulk, t0 = {}, time.time()
+    cache = Path(a.cache) if a.cache else None
+    if cache:
+        cache.mkdir(parents=True, exist_ok=True)
+        tag = re.sub(r"[^A-Za-z0-9]+", "_", "-".join(upcs))
+        for t in list(tables):
+            f = cache / f"{tag}__{t}.parquet"
+            if f.exists():
+                bulk[t] = pd.read_parquet(f); tables.remove(t)
+                print(f"   {t:<30} {len(bulk[t]):>9,} rows  (cache)", flush=True)
     with ThreadPoolExecutor(max_workers=a.workers) as ex:
         for t, d, sec in ex.map(lambda t: read_table(engine, db.schema, t, tcols[t], upcs), tables):
             bulk[t] = d
+            if cache:
+                d.to_parquet(cache / f"{tag}__{t}.parquet", index=False)
             print(f"   {t:<30} {len(d):>9,} rows  {sec:5.0f}s", flush=True)
     print(f"prod read in {time.time() - t0:.0f}s")
     recs = [one(st, bulk, *s, mode=a.prefix, apply=a.apply, stamp=stamp) for s in todo]

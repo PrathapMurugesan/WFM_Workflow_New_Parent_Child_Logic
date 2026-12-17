@@ -14,6 +14,21 @@ from common.utils import pick, parse_chainage, clean_text, standardize_nh, lane_
 
 _JUNK = {'lcms issue', 'uc', 'na', 'n/a', '', 'nan', 'none'}
 
+# D1 pavement type is free text: spelling variants -> the two standard names (lower-case, trimmed key).
+# Other values (Under Maintenance, Descope, Road Block, ...) are kept as they are. tools/standardize_pavement_type.py
+# applies the same map to rows already in the database.
+PAVEMENT_STANDARD = {
+    'ashpalt': 'Asphalt', 'aphalt': 'Asphalt', 'asphlat': 'Asphalt', 'asphalt': 'Asphalt',
+    'concrete': 'Cement Concrete', 'rigid': 'Cement Concrete', 'cememt concrete': 'Cement Concrete',
+    'cement concrete': 'Cement Concrete', 'cc': 'Cement Concrete', 'cemente concrete': 'Cement Concrete',
+}
+
+
+def standardize_pavement(s):
+    """Known spelling variants -> 'Asphalt' / 'Cement Concrete'; anything else unchanged."""
+    return pd.Series(s, dtype='object').map(
+        lambda v: PAVEMENT_STANDARD.get(str(v).strip().lower(), v) if v is not None else None)
+
 
 def _prep_interval(df, value_col_kw, out_name):
     if df.empty:
@@ -84,8 +99,10 @@ class RoadContext:
     @cached_property
     def pavement(self):
         # ServiceRoad first (old behaviour: wins ties)
-        return pd.concat([_prep_interval(self.prj.d1_serviceroad, ('pavement',), 'pavement_type'),
-                          _prep_interval(self.prj.d1_pavement, ('pavement',), 'pavement_type')], ignore_index=True)
+        out = pd.concat([_prep_interval(self.prj.d1_serviceroad, ('pavement',), 'pavement_type'),
+                         _prep_interval(self.prj.d1_pavement, ('pavement',), 'pavement_type')], ignore_index=True)
+        out['pavement_type'] = standardize_pavement(out['pavement_type'])
+        return out
 
     @cached_property
     def carriageway(self):

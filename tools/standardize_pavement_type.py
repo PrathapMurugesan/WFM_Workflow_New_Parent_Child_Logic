@@ -30,16 +30,19 @@ from sqlalchemy import text
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "push_silver"))
-sys.path.insert(0, str(ROOT / "silver"))
 from dhms_push import config  # noqa: E402
-from common.road import PAVEMENT_STANDARD  # noqa: E402
 
 BUCKET = "dhms-new-stgae"
 BACKUP = "DHMS/NSV/Backup/pavement_standard"
 NSV_TABLE = re.compile(r"^master_(roughness|rutting|cracking|ravelling|pothole|chainage)")
 PAV_COLS = ["pavement_type", "lhs_pavement_type", "rhs_pavement_type"]
-# only the variants (a value already equal to its standard name is not a change)
-VARIANTS = {k: v for k, v in PAVEMENT_STANDARD.items()}
+# same map as silver/common/road.py PAVEMENT_STANDARD (lower-case, trimmed key); a value already equal to its
+# standard name is not a change
+VARIANTS = {
+    'ashpalt': 'Asphalt', 'aphalt': 'Asphalt', 'asphlat': 'Asphalt', 'asphalt': 'Asphalt',
+    'concrete': 'Cement Concrete', 'rigid': 'Cement Concrete', 'cememt concrete': 'Cement Concrete',
+    'cement concrete': 'Cement Concrete', 'cc': 'Cement Concrete', 'cemente concrete': 'Cement Concrete',
+}
 
 
 def cond(col):

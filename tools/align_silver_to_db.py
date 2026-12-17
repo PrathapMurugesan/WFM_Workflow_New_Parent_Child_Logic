@@ -110,7 +110,7 @@ def compare(frames, prod):
     return pd.DataFrame(rows), ok, examples
 
 
-def one(st, bulk, zone, ph, cy, silver_upc, db_upc, mode, apply, stamp):
+def one(st, bulk, zone, ph, cy, silver_upc, db_upc, mode, apply, stamp, replace_target=False):
     head = f"{silver_upc} P{ph}C{cy} (zone {zone}) -> prod {db_upc}"
     print(f"\n{'=' * 100}\n{head}", flush=True)
     rec = {"survey": head}
@@ -159,8 +159,21 @@ def one(st, bulk, zone, ph, cy, silver_upc, db_upc, mode, apply, stamp):
     if not apply:
         rec["status"] = "DRY_RUN_MATCH"; return rec
     rename = src != dst
-    if rename and st.list(dst):
-        print(f"   BLOCKED: {dst} already has files"); rec["status"] = "BLOCKED_TARGET_EXISTS"; return rec
+    existing = st.list(dst) if rename else []
+    if existing:
+        parq = [k for k in existing if k.endswith(".parquet")]
+        rows = {Path(k).stem: len(pd.read_parquet(io.BytesIO(st.get(k)))) for k in parq}
+        print(f"   target {dst} already has {len(existing)} files; parquet rows: {rows}")
+        if not replace_target:
+            print("   BLOCKED (nothing written) - rerun with --replace-target to back it up and replace it")
+            rec["status"] = "BLOCKED_TARGET_EXISTS"; return rec
+        bt = f"{BACKUP}/align_{stamp}/replaced_target/{dst}"
+        for k in existing:
+            st.copy(k, bt + k[len(dst):])
+        if len(st.list(bt)) != len(existing):
+            print("   FAILED target backup - nothing written"); rec["status"] = "FAILED_BACKUP"; return rec
+        st.delete(existing)
+        print(f"   existing target backed up to s3://{BUCKET}/{bt} and removed")
     bk = f"{BACKUP}/align_{stamp}/{src}"
     for k in keys:
         st.copy(k, bk + k[len(src):])
@@ -191,6 +204,8 @@ def main():
     ap.add_argument("--only"); ap.add_argument("--phase", type=int); ap.add_argument("--cycle", type=int)
     ap.add_argument("--prefix", choices=["auto", "on", "off"], default="auto")
     ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--replace-target", action="store_true",
+                    help="when the folder is renamed and the new folder already exists: back it up and replace it")
     ap.add_argument("--workers", type=int, default=6, help="prod tables read at the same time")
     ap.add_argument("--cache", default="/root/align_cache",
                     help="keep the prod reads here and reuse them on the next run ('' = off; delete to re-read)")
@@ -233,7 +248,7 @@ def main():
                 d.to_parquet(cache / f"{tag}__{t}.parquet", index=False)
             print(f"   {t:<30} {len(d):>9,} rows  {sec:5.0f}s", flush=True)
     print(f"prod read in {time.time() - t0:.0f}s")
-    recs = [one(st, bulk, *s, mode=a.prefix, apply=a.apply, stamp=stamp) for s in todo]
+    recs = [one(st, bulk, *s, mode=a.prefix, apply=a.apply, stamp=stamp, replace_target=a.replace_target) for s in todo]
     Path(a.log).write_text(json.dumps(recs, indent=1, default=str))
     print("\nsummary: " + ", ".join(f"{k} {v}" for k, v in pd.Series([r["status"] for r in recs]).value_counts().items())
           + f"   log: {a.log}")

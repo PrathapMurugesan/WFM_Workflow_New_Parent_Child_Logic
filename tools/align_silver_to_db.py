@@ -181,7 +181,10 @@ def main():
                            c, params={"s": db.schema})
     tcols = cols.groupby("table_name")["column_name"].apply(set).to_dict()
     stamp = time.strftime("%Y%m%d_%H%M%S")
-    print(f"MODE: {'APPLY' if a.apply else 'DRY RUN (nothing written)'}   surveys: {len(todo)}")
+    print(f"MODE: {'APPLY' if a.apply else 'DRY RUN (nothing written)'}   surveys: {len(todo)}   "
+          f"DB: {db.name} on {db.host} (schema {db.schema})")
+    if db.name != "dhms_production" and not a.local:
+        sys.exit(f"STOP: connected to database '{db.name}', not dhms_production - check the .env / wrapper")
     recs = [one(st, engine, db.schema, tcols, *s, mode=a.prefix, apply=a.apply, stamp=stamp) for s in todo]
     Path(a.log).write_text(json.dumps(recs, indent=1, default=str))
     print("\nsummary: " + ", ".join(f"{k} {v}" for k, v in pd.Series([r["status"] for r in recs]).value_counts().items())

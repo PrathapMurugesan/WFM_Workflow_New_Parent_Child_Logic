@@ -130,6 +130,7 @@ def main():
     ap.add_argument("--out", default="duplicate_survey_check")
     ap.add_argument("--workers", type=int, default=6)
     ap.add_argument("--no-db", action="store_true", help="S3 only")
+    ap.add_argument("--db-name", default="dhms_production", help="stop unless .env points to this DB")
     a = ap.parse_args()
     A = (a.a[0], int(a.a[1]), int(a.a[2]), a.a[3]); B = (a.b[0], int(a.b[1]), int(a.b[2]), a.b[3])
     upcs = [A[3], B[3]]
@@ -150,6 +151,8 @@ def main():
             r["rows_b"] = len(db_) if db_ is not None else None
             if da is not None and db_ is not None:
                 r["same_rows_pct"], r["diff_cols"] = compare(da, db_, upcs)
+                if "display_defect_id" in da.columns and "display_defect_id" in db_.columns:
+                    r["display_id_eg"] = f"A {da['display_defect_id'].iloc[0]} / B {db_['display_defect_id'].iloc[0]}" if len(da) and len(db_) else ""
             r["range_a"] = ranges(da) if da is not None else ""
             r["range_b"] = ranges(db_) if db_ is not None else ""
             rows.append(r)
@@ -161,6 +164,8 @@ def main():
     if not a.no_db:
         dbs = config.load_db_settings(); sch = dbs.schema
         print(f"\nDB {dbs.name} schema {sch}", flush=True)
+        if dbs.name != a.db_name:
+            sys.exit(f"STOP: .env points to {dbs.name}, expected {a.db_name} (run with the prod .env or pass --db-name)")
         engine = config.get_engine(dbs)
         with engine.connect() as c:
             c.execute(text("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY"))
@@ -172,10 +177,10 @@ def main():
         if ucol:
             m = mup[mup[ucol].map(key).isin({key(u) for u in upcs})]
             print("\nmaster_upc_project rows of both UPCs:\n" + (m.T.to_string() if len(m) else "   none"))
-        tabs = sorted(t for t, cs in tcols.items() if "id" in cs and ("upc_code" in cs or t.startswith(("geometry_", "master_")))
-                      and t != "master_upc_project")
-        if fa and fb:  # only the tables silver pushes, plus geometry / master tables
-            tabs = sorted(t for t in tabs if t in set(ta) | set(tb) or t.startswith(("geometry_", "master_")))
+        # NSV tables only: silver tables + geometry, and they must carry upc_code (or be geometry_*, id-prefixed)
+        nsv = (set(ta) | set(tb)) if fa and fb else {t for t in tcols if t.startswith(("master_", "geometry_"))}
+        tabs = sorted(t for t in nsv | {"geometry_parent", "geometry_child"} if t in tcols and "id" in tcols[t]
+                      and ("upc_code" in tcols[t] or t.startswith("geometry_")))
         print(f"\nreading {len(tabs)} tables ...", flush=True)
         with ThreadPoolExecutor(max_workers=a.workers) as ex:
             futs = [ex.submit(db_read, engine, sch, t, tcols[t], upcs) for t in tabs]

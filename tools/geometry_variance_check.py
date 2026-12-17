@@ -96,7 +96,7 @@ def compare(d, dist, chain):
                    "start_diff_m": abs(s["ch_min"] - ref["ch_min"]), "end_diff_m": abs(s["ch_max"] - ref["ch_max"])}
             if s["survey"] != ref["survey"]:
                 gs = g[g["survey"] == s["survey"]].set_index(["lane", "km"])
-                j = gs[["lat", "lon"]].join(gr[["lat", "lon"]], rsuffix="_ref", how="inner")
+                j = gs[["lat", "lon"]].join(gr[["lat", "lon"]].add_suffix("_ref"), how="inner")
                 kms_s, kms_r = set(gs.index.get_level_values(1)), set(gr.index.get_level_values(1))
                 row["km_common_pct"] = round(100 * len(kms_s & kms_r) / max(len(kms_s | kms_r), 1), 1)
                 dd = haversine(j["lat"], j["lon"], j["lat_ref"], j["lon_ref"]) if len(j) else pd.Series(dtype=float)

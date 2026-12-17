@@ -96,13 +96,27 @@ def main():
     if not a.apply:
         print("DRY RUN - nothing changed. Re-run with --apply to back up and delete."); return
 
-    # 1. backup
+    # 1. backup (all tables written and read back before anything is deleted)
+    json_cols = {}
     for t, d in backups.items():
-        if len(d):
-            buf = io.BytesIO(); d.to_parquet(buf, index=False)
-            s3.put_object(Bucket=BUCKET, Key=f"{bk}/db/{t}.parquet", Body=buf.getvalue())
+        if not len(d):
+            continue
+        d = d.copy()
+        # json/jsonb (dict/list values, e.g. geometry_parent.project_details = {}) -> JSON text, parquet cannot hold empty structs
+        jc = [c for c in d.columns if d[c].dtype == object and d[c].map(lambda v: isinstance(v, (dict, list))).any()]
+        for c in jc:
+            d[c] = d[c].map(lambda v: json.dumps(v, default=str) if isinstance(v, (dict, list)) else v)
+        json_cols[t] = jc
+        buf = io.BytesIO(); d.to_parquet(buf, index=False)
+        key_ = f"{bk}/db/{t}.parquet"
+        s3.put_object(Bucket=BUCKET, Key=key_, Body=buf.getvalue())
+        n = len(pd.read_parquet(io.BytesIO(s3.get_object(Bucket=BUCKET, Key=key_)["Body"].read())))
+        if n != len(d):
+            sys.exit(f"STOP: backup of {t} has {n} rows != {len(d)} - nothing deleted")
+        print(f"   backup {t:<32} {n:>8,} rows" + (f"  (json as text: {','.join(jc)})" if jc else ""), flush=True)
     s3.put_object(Bucket=BUCKET, Key=f"{bk}/plan.json", Body=json.dumps(
-        {"drop": a.drop, "keep": a.keep, "zone": a.zone, "phase": ph, "cycle": cy, "db": dbs.name, "tables": plan}, indent=1).encode())
+        {"drop": a.drop, "keep": a.keep, "zone": a.zone, "phase": ph, "cycle": cy, "db": dbs.name, "tables": plan,
+         "json_text_columns": json_cols}, indent=1).encode())
     print(f"backup: s3://{BUCKET}/{bk}/db/", flush=True)
 
     # 2. delete in one transaction

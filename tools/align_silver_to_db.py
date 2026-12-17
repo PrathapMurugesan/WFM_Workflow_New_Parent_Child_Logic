@@ -51,15 +51,29 @@ def like_any(upc, ph, cy):
     return [f"%{u}\\_P{ph}\\_C{cy}%", f"%{u}\\_P{ph}C{cy}%"]
 
 
-def db_ids(engine, sch, table, cols, pats):
-    """{column: set of values} of the survey's rows in prod (ids matched anywhere in the id)."""
+def read_table(engine, sch, table, cols, upcs):
+    """All rows of the given upcs in one prod table, one pass: by upc_code when the table has it,
+    else by id prefix (ids start with the upc). Returns (table, DataFrame, seconds)."""
+    t0 = time.time()
     want = [c for c in ("id", "defect_id") if c in cols]
+    sel = ", ".join(f'"{x}"::text AS "{x}"' for x in want)
     with engine.connect() as c:
         c.execute(text("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY"))
-        c.execute(text("SET statement_timeout = '1800s'"))
-        d = pd.read_sql(text(f'SELECT {", ".join(chr(34) + x + chr(34) + "::text AS " + x for x in want)} '
-                             f'FROM {sch}."{table}" WHERE id::text LIKE ANY(CAST(:p AS text[]))'), c, params={"p": pats})
-    return {x: set(d[x].dropna()) for x in want}
+        c.execute(text("SET statement_timeout = '3600s'"))
+        if "upc_code" in cols:
+            forms = sorted({f for u in upcs for f in (und(u).upper(), str(u).replace("_", "/"))})
+            d = pd.read_sql(text(f'SELECT {sel} FROM {sch}."{table}" WHERE upc_code = ANY(:v)'), c, params={"v": forms})
+        else:
+            pats = [und(u).upper().replace("_", "\\_") + "\\_%" for u in upcs]
+            d = pd.read_sql(text(f'SELECT {sel} FROM {sch}."{table}" WHERE id::text LIKE ANY(CAST(:p AS text[]))'),
+                            c, params={"p": pats})
+    return table, d, time.time() - t0
+
+
+def survey_rows(d, upc, ph, cy):
+    """Rows of one survey: the id holds {UPC}_P{ph}C{cy} or {UPC}_P{ph}_C{cy}."""
+    rx = rf"(?<![A-Za-z0-9]){re.escape(und(upc).upper())}_P{ph}_?C{cy}(?![0-9])"
+    return d[d["id"].astype(str).str.contains(rx, regex=True)]
 
 
 def transformed(frames, silver_upc, db_upc, ph, cy, prefix):
@@ -71,7 +85,7 @@ def transformed(frames, silver_upc, db_upc, ph, cy, prefix):
     return out
 
 
-def compare(frames, prod, cols_of):
+def compare(frames, prod):
     rows, ok = [], True
     for t, df in frames.items():
         dbt = SILVER_TO_DB.get(t)
@@ -88,7 +102,7 @@ def compare(frames, prod, cols_of):
     return pd.DataFrame(rows), ok
 
 
-def one(st, engine, sch, tcols, zone, ph, cy, silver_upc, db_upc, mode, apply, stamp):
+def one(st, bulk, zone, ph, cy, silver_upc, db_upc, mode, apply, stamp):
     head = f"{silver_upc} P{ph}C{cy} (zone {zone}) -> prod {db_upc}"
     print(f"\n{'=' * 100}\n{head}", flush=True)
     rec = {"survey": head}
@@ -105,17 +119,18 @@ def one(st, engine, sch, tcols, zone, ph, cy, silver_upc, db_upc, mode, apply, s
             frames[Path(rel).stem] = pd.read_parquet(io.BytesIO(st.get(k))); fkey[Path(rel).stem] = rel
         else:
             other[rel] = k
-    pats = like_any(db_upc, ph, cy)
-    tabs = {SILVER_TO_DB[t] for t in frames if SILVER_TO_DB[t] in tcols and "id" in tcols[SILVER_TO_DB[t]]}
-    t0 = time.time()
-    with ThreadPoolExecutor(max_workers=4) as ex:
-        prod = dict(zip(tabs, ex.map(lambda t: db_ids(engine, sch, t, tcols[t], pats), tabs)))
-    print(f"   prod ids read for {len(prod)} tables in {time.time() - t0:.0f}s")
+    prod = {}
+    for t in frames:
+        dbt = SILVER_TO_DB[t]
+        if dbt in bulk:
+            d = survey_rows(bulk[dbt], db_upc, ph, cy)
+            prod[dbt] = {c: set(d[c].dropna()) for c in ("id", "defect_id") if c in d.columns}
+    print(f"   prod rows of this survey: " + ", ".join(f"{t} {len(v.get('id', ())):,}" for t, v in sorted(prod.items())))
     tries = [False, True] if mode == "auto" else [mode == "on"]
     best = None
     for pre in tries:
         tf = transformed(frames, silver_upc, db_upc, ph, cy, pre)
-        res, ok = compare(tf, prod, tcols)
+        res, ok = compare(tf, prod)
         print(f"   transform: {'--upc + ' if key(silver_upc) != key(db_upc) else ''}{'prefix-ids' if pre else 'no prefix'}"
               f" -> {'ALL TABLES MATCH PROD' if ok else 'mismatch'}")
         if best is None or ok:
@@ -166,6 +181,7 @@ def main():
     ap.add_argument("--only"); ap.add_argument("--phase", type=int); ap.add_argument("--cycle", type=int)
     ap.add_argument("--prefix", choices=["auto", "on", "off"], default="auto")
     ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--workers", type=int, default=6, help="prod tables read at the same time")
     ap.add_argument("--local", help=argparse.SUPPRESS)
     ap.add_argument("--log", default="align_silver_to_db.json")
     a = ap.parse_args()
@@ -185,7 +201,16 @@ def main():
           f"DB: {db.name} on {db.host} (schema {db.schema})")
     if db.name != "dhms_production" and not a.local:
         sys.exit(f"STOP: connected to database '{db.name}', not dhms_production - check the .env / wrapper")
-    recs = [one(st, engine, db.schema, tcols, *s, mode=a.prefix, apply=a.apply, stamp=stamp) for s in todo]
+    upcs = sorted({s[4] for s in todo})
+    tables = sorted({t for t in SILVER_TO_DB.values() if "id" in tcols.get(t, set())})
+    print(f"reading {len(tables)} prod tables once for {len(upcs)} upc(s), {a.workers} at a time ...", flush=True)
+    bulk, t0 = {}, time.time()
+    with ThreadPoolExecutor(max_workers=a.workers) as ex:
+        for t, d, sec in ex.map(lambda t: read_table(engine, db.schema, t, tcols[t], upcs), tables):
+            bulk[t] = d
+            print(f"   {t:<30} {len(d):>9,} rows  {sec:5.0f}s", flush=True)
+    print(f"prod read in {time.time() - t0:.0f}s")
+    recs = [one(st, bulk, *s, mode=a.prefix, apply=a.apply, stamp=stamp) for s in todo]
     Path(a.log).write_text(json.dumps(recs, indent=1, default=str))
     print("\nsummary: " + ", ".join(f"{k} {v}" for k, v in pd.Series([r["status"] for r in recs]).value_counts().items())
           + f"   log: {a.log}")

@@ -200,8 +200,9 @@ def main():
     print("\n" + res.drop(columns=["range_a", "range_b"], errors="ignore").to_string(index=False))
     both = res.dropna(subset=["same_rows_pct"])
     both = both[(both["rows_a"] > 0) & (both["rows_b"] > 0)]
-    dup = len(both) and (both["same_rows_pct"] >= 99).all()
-    print(f"\nVERDICT: {'DUPLICATE - same data under both UPCs' if dup else 'NOT a full duplicate - see same_rows_pct / diff_cols'}"
+    # display_defect_id is a generated running number (D/<date>/N/<serial>) -> differs for a copy, not a data difference
+    dup = len(both) and both["diff_cols"].isin(["-", "display_defect_id"]).all()
+    print(f"\nVERDICT: {'DUPLICATE - same data under both UPCs (only display_defect_id differs)' if dup else 'NOT a full duplicate - see same_rows_pct / diff_cols'}"
           f"  ({int((both['same_rows_pct'] >= 99).sum())}/{len(both)} tables >= 99% same)   file: {a.out}.csv")
     print("Nothing was changed. Which UPC to keep: compare range_a / range_b with the master_upc_project chainage above.")
 

@@ -123,6 +123,10 @@ def main():
     ap.add_argument("--only", help="old (pushed) UPC")
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--reassign-contractor", action="store_true", help="also set contractor_id / ae_ie_id of the cases")
+    ap.add_argument("--dlm", choices=["move", "keep-deleted"], default="move",
+                    help="move: rows moved to the new UPC (parents copied + old deleted, others updated in place). "
+                         "keep-deleted: every row is copied to the new UPC and the old rows stay with is_deleted = true "
+                         "(tables without is_deleted: old rows deleted)")
     ap.add_argument("--dhms", choices=["rename", "deactivate"], default="rename",
                     help="rename: references / cases follow the rows in place (history kept). deactivate: the old "
                          "references and their cases get is_deleted = true; DHMS creates new ones for the new ids")
@@ -170,7 +174,8 @@ def main():
     # unique columns of the copied (referenced) tables that are not FK targets: the old rows get a suffix before the
     # copy and the copy reads the value without it, so copy and original never collide
     uqs = {t: sorted({r.col for r in uq[uq.tbl == t].itertuples() if r.ncols == 1 and (t, r.col) not in fk_cols
-                      and r.col != "id" and T[t].get(r.col) in TEXT_TYPES}) for t in referenced}
+                      and r.col != "id" and T[t].get(r.col) in TEXT_TYPES})
+           for t in (tables if a.dlm == "keep-deleted" else referenced)}
     multi_uq = uq[uq.tbl.isin(referenced) & (uq.ncols > 1)]
     if len(uqs) and any(uqs.values()):
         print("   unique columns suffixed during the copy: " + "; ".join(f"{t}: {', '.join(c_)}" for t, c_ in uqs.items() if c_))
@@ -251,6 +256,10 @@ def main():
     print("\nDHMS references / cases (new_id_exists = old reference is soft-deleted instead of renamed):\n" + ref.to_string(index=False))
     print(f"\nDLM rows to move: {sum(plan.values()):,}   references: {int(ref.refs.sum()):,} "
           f"(rename {int(ref.refs.sum() - ref.new_id_exists.sum()):,}, soft-delete {int(ref.new_id_exists.sum()):,})")
+    nodel = [t for t in tables if plan.get(t) and "is_deleted" not in T[t]]
+    print(f"DLM mode {a.dlm}: " + ("rows copied to the new UPC, old rows kept with is_deleted = true"
+                                   + (f" (no is_deleted column -> old rows deleted: {', '.join(nodel)})" if nodel else "")
+                                   if a.dlm == "keep-deleted" else "rows moved to the new UPC (nothing kept under the old UPC)"))
     if a.dhms == "deactivate":
         print(f"DHMS mode deactivate: all {int(ref.refs.sum()):,} references and their cases -> is_deleted = true "
               f"(DHMS creates new ones; case status / assignment history does not carry over)")
@@ -304,7 +313,8 @@ def main():
         c.execute(text("SET LOCAL statement_timeout = '7200s'"))
         make_map(c)
         done = {}
-        for t in order:                                            # referenced: insert copies with the new values
+        copy_tabs = order + ([t for t in tables if t not in order] if a.dlm == "keep-deleted" else [])
+        for t in copy_tabs:                                        # insert copies with the new values (parents first)
             if not plan.get(t):
                 continue
             cl = list(T[t])
@@ -317,18 +327,23 @@ def main():
                                f"SELECT {', '.join(sel)} FROM {sch}.\"{t}\" t "
                                f"JOIN fu_map m ON {join_cond(cl)}")).rowcount
             print(f"   copied   {t:<32} {n:>10,}", flush=True); done[t] = n
-        for t in tables:                                           # the others: update in place
-            if not plan.get(t) or t in referenced:
+        for t in tables:                                           # move mode: the others are updated in place
+            if not plan.get(t) or t in copy_tabs:
                 continue
             cl = list(T[t]); sets = [x for x in cl if x in ID_COLS + UPC_COLS]
             n = c.execute(text(f"UPDATE {sch}.\"{t}\" t SET {', '.join(chr(34) + x + chr(34) + ' = ' + set_expr(x, T[t][x]) for x in sets)} "
                                f"FROM fu_map m WHERE {join_cond(cl)}")).rowcount
             print(f"   updated  {t:<32} {n:>10,}", flush=True); done[t] = n
-        for t in reversed(order):                                  # referenced: delete the old rows (children re-pointed)
+        for t in reversed(copy_tabs):                              # old rows: deleted, or kept with is_deleted
             if not plan.get(t):
                 continue
-            n = c.execute(text(f"DELETE FROM {sch}.\"{t}\" t USING fu_map m WHERE {join_cond(list(T[t]))}")).rowcount
-            print(f"   deleted  {t:<32} {n:>10,}", flush=True)
+            if a.dlm == "keep-deleted" and "is_deleted" in T[t]:
+                sets_ = "is_deleted = true" + (", deleted_at = now()" if "deleted_at" in T[t] else "")
+                n = c.execute(text(f"UPDATE {sch}.\"{t}\" t SET {sets_} FROM fu_map m WHERE {join_cond(list(T[t]))}")).rowcount
+                print(f"   old rows is_deleted {t:<24} {n:>10,}", flush=True)
+            else:
+                n = c.execute(text(f"DELETE FROM {sch}.\"{t}\" t USING fu_map m WHERE {join_cond(list(T[t]))}")).rowcount
+                print(f"   deleted  {t:<32} {n:>10,}", flush=True)
             if n != plan[t]:
                 raise SystemExit(f"STOP: {t} deleted {n} != {plan[t]} -> ROLLBACK")
         for t, n in done.items():

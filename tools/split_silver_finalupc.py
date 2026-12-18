@@ -168,6 +168,10 @@ def main():
                 okr = d[la].notna() & d[lo].notna()
                 s = pd.Series(None, index=d.index, dtype="object")
                 s[okr] = nearest_stretch(pts[0], pts[1], d.loc[okr, la].astype(float).to_numpy(), d.loc[okr, lo].astype(float).to_numpy())
+                gap = s.isna()
+                if gap.any():                                      # no GPS: stretch of the neighbouring rows (file is in road order)
+                    s = s.ffill().bfill()
+                    print(f"   {t}: {int(gap.sum())} rows without lat/long -> stretch of the neighbouring rows", flush=True)
             if not whole and s.isna().any():
                 stop.append(f"{old} P{ph}C{cy} {t}: {int(s.isna().sum())} rows without a stretch")
             for sv, part in d.groupby(s.fillna("?"), sort=False):

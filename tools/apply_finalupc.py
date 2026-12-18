@@ -50,6 +50,15 @@ SCOPE = ["region_id", "piu_id", "nsv_zone_id", "dams_zone_id", "das_zone_id"]
 TEXT_TYPES = {"text", "character varying", "character"}
 
 
+def save_csv(df, path):
+    """CSV to s3://bucket/key (no local file) or to a local path."""
+    if path.startswith("s3://"):
+        b, k = path[5:].split("/", 1)
+        boto3.client("s3").put_object(Bucket=b, Key=k, Body=df.to_csv(index=False).encode())
+    else:
+        df.to_csv(path, index=False)
+
+
 def us(u):
     return re.sub(r"[-/\s]+", "_", u.strip()).upper()
 
@@ -106,7 +115,8 @@ def main():
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--reassign-contractor", action="store_true", help="also set contractor_id / ae_ie_id of the cases")
     ap.add_argument("--db-name", default="dhms_production")
-    ap.add_argument("--out", default="finalupc_apply")
+    ap.add_argument("--out", default=f"s3://{BUCKET}/DHMS/NSV/push_reports/finalupc_check/finalupc_apply",
+                    help="prefix of the output CSVs: s3://bucket/key-prefix (default, nothing on local disk) or a local path")
     a = ap.parse_args()
     pd.set_option("display.width", 250); pd.set_option("display.max_rows", 500); pd.set_option("display.max_columns", 20)
     M = load_map(a.map, a.only)
@@ -200,7 +210,7 @@ def main():
             WHERE r.is_deleted = false GROUP BY 1, 2, 3 ORDER BY 1, 2"""), c)
         c.rollback()
     R = pd.DataFrame(rows)
-    R.to_csv(f"{a.out}_dlm.csv", index=False); ref.to_csv(f"{a.out}_dhms.csv", index=False)
+    save_csv(R, f"{a.out}_dlm.csv"); save_csv(ref, f"{a.out}_dhms.csv")
     print("\nDLM rows per table / survey / stretch:\n" + (R.to_string(index=False) if len(R) else "none"))
     print("\nDHMS references / cases (new_id_exists = old reference is soft-deleted instead of renamed):\n" + ref.to_string(index=False))
     print(f"\nDLM rows to move: {sum(plan.values()):,}   references: {int(ref.refs.sum()):,} "

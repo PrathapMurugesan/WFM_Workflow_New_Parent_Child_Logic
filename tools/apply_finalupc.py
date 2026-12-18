@@ -74,7 +74,7 @@ def k_pre(col):
 
 
 def k_s(cols, alias="t"):
-    parts = [f"substring({alias}.{c}::text from '_P[0-9]_?C[0-9]_(S[0-9]+)_')" for c in ("id", "parent_id") if c in cols]
+    parts = [f"substring({alias}.{c}::text from '_P[0-9]_?C[0-9]_(S[0-9]+)(_|/|$)')" for c in ("id", "parent_id") if c in cols]
     return f"coalesce({', '.join(parts)})" if len(parts) > 1 else parts[0]
 
 
@@ -89,19 +89,24 @@ def load_map(path, only):
     return m.reset_index(drop=True)
 
 
-def set_expr(col, dtype, a="t"):
-    """new value of one column for a mapped row (m = fu_map)."""
+SUFFIX = "~fuold"
+
+
+def set_expr(col, dtype, a="t", src=None):
+    """new value of one column for a mapped row (m = fu_map). The old UPC is replaced wherever it stands followed by
+    _P (ids start with it: N_04007_11001_MH_P1_C3_...; parent defect_ids carry it inside:
+    D/130525/N/N_04007_11001_MH_P1_C2_S2/345100/Ravelling/1565). src: expression to read instead of the column."""
+    v = src or f"{a}.{col}"
     if col in ID_COLS and dtype in TEXT_TYPES:
-        return (f"CASE WHEN left({a}.{col}, length(m.old_us) + 1) = m.old_us || '_' "
-                f"THEN m.new_us || substr({a}.{col}, length(m.old_us) + 1) ELSE {a}.{col} END")
+        return f"replace({v}, m.old_us || '_P', m.new_us || '_P')"
     if col in UPC_COLS:
         if dtype == "uuid":
-            return f"CASE WHEN {a}.{col}::text = m.old_mid THEN m.new_mid::uuid ELSE {a}.{col} END"
+            return f"CASE WHEN {v}::text = m.old_mid THEN m.new_mid::uuid ELSE {v} END"
         if dtype in TEXT_TYPES:
-            return (f"CASE WHEN upper(regexp_replace({a}.{col}, '[^A-Za-z0-9]', '', 'g')) = m.old_key "
-                    f"THEN CASE WHEN {a}.{col} LIKE '%/%' THEN m.new_upc ELSE m.new_us END "
-                    f"WHEN {a}.{col} = m.old_mid THEN m.new_mid ELSE {a}.{col} END")
-    return f"{a}.{col}"
+            return (f"CASE WHEN upper(regexp_replace({v}, '[^A-Za-z0-9]', '', 'g')) = m.old_key "
+                    f"THEN CASE WHEN {v} LIKE '%/%' THEN m.new_upc ELSE m.new_us END "
+                    f"WHEN {v} = m.old_mid THEN m.new_mid ELSE {v} END")
+    return v
 
 
 def join_cond(cols, a="t"):
@@ -143,11 +148,27 @@ def main():
             JOIN pg_attribute a1 ON a1.attrelid = con.conrelid AND a1.attnum = con.conkey[1]
             JOIN pg_attribute a2 ON a2.attrelid = con.confrelid AND a2.attnum = con.confkey[1]
             WHERE con.contype = 'f' AND n.nspname = :s"""), c, params={"s": sch})
+        uq = pd.read_sql(text("""
+            SELECT t.relname AS tbl, a.attname AS col, i.indnatts AS ncols, ix.relname AS idx
+            FROM pg_index i JOIN pg_class t ON t.oid = i.indrelid JOIN pg_class ix ON ix.oid = i.indexrelid
+            JOIN pg_namespace n ON n.oid = t.relnamespace
+            JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = i.indkey[0]
+            WHERE i.indisunique AND NOT i.indisprimary AND n.nspname = :s"""), c, params={"s": sch})
     T = {t: dict(zip(g.column_name, g.data_type)) for t, g in cols.groupby("table_name")}
     tables = sorted(t for t in T if NSV_TABLE.match(t) and T[t].get("id") in TEXT_TYPES)
     ext = fks[fks.parent.isin(tables) & ~fks.child.isin(tables)]
     fks = fks[fks.child.isin(tables) & fks.parent.isin(tables) & (fks.child != fks.parent)]
     referenced = set(fks.parent)
+    fk_cols = {(r.parent, r.parent_col) for r in fks.itertuples()}
+    # unique columns of the copied (referenced) tables that are not FK targets: the old rows get a suffix before the
+    # copy and the copy reads the value without it, so copy and original never collide
+    uqs = {t: sorted({r.col for r in uq[uq.tbl == t].itertuples() if r.ncols == 1 and (t, r.col) not in fk_cols
+                      and r.col != "id" and T[t].get(r.col) in TEXT_TYPES}) for t in referenced}
+    multi_uq = uq[uq.tbl.isin(referenced) & (uq.ncols > 1)]
+    if len(uqs) and any(uqs.values()):
+        print("   unique columns suffixed during the copy: " + "; ".join(f"{t}: {', '.join(c_)}" for t, c_ in uqs.items() if c_))
+    if len(multi_uq):
+        print("   multi-column unique indexes on copied tables (check): " + ", ".join(multi_uq.idx))
     mp["k"] = mp["upc"].map(key)
     mi = mp.drop_duplicates("k").set_index("k")
     stop = [f"foreign key from a non-NSV table: {r.child}.{r.child_col} -> {r.parent}.{r.parent_col}" for r in ext.itertuples()]
@@ -198,14 +219,20 @@ def main():
                                  "to": "stays (no map line)" if r.s else "NO STRETCH TAG"})
                     if multi and not r.s:
                         stop.append(f"{t}: {r.n} rows of {r.pre} without a stretch tag (id or parent_id)")
+            for (pt, pc) in sorted(fk_cols):
+                if pt == t and plan.get(t):
+                    bad = c.execute(text(f"SELECT count(*) FROM {sch}.\"{t}\" t JOIN fu_map m ON {join_cond(T[t])} "
+                                         f"WHERE t.{pc} IS NOT NULL AND position(m.old_us || '_P' in t.{pc}) = 0")).scalar()
+                    if bad:
+                        stop.append(f"{t}.{pc}: {bad} rows without the old UPC in the value (copy would collide)")
             print(f"   {t:<32} {plan.get(t, 0):>10,} rows move   ({time.time() - t0:.0f}s)", flush=True)
         # DHMS references / cases
         ref = pd.read_sql(text(f"""
             SELECT m.pre, coalesce(m.s, '') AS s, m.new_upc, count(*) AS refs, count(c.id) AS cases,
                    count(*) FILTER (WHERE EXISTS (SELECT 1 FROM {sch}.udm_defect_reference x WHERE x.defect_collection = r.defect_collection
-                        AND x.defect_id = m.new_us || substr(r.defect_id, length(m.old_us) + 1))) AS new_id_exists
+                        AND x.defect_id = replace(r.defect_id, m.old_us || '_P', m.new_us || '_P'))) AS new_id_exists
             FROM {sch}.udm_defect_reference r JOIN fu_map m ON m.pre = {k_pre('r.defect_id')}
-                 AND (m.s = '*' OR m.s = substring(r.defect_id from '_P[0-9]_?C[0-9]_(S[0-9]+)_'))
+                 AND (m.s = '*' OR m.s = substring(r.defect_id from '_P[0-9]_?C[0-9]_(S[0-9]+)(_|/|$)'))
             LEFT JOIN {sch}.dlm_defect_case c ON c.defect_reference_id = r.id
             WHERE r.is_deleted = false GROUP BY 1, 2, 3 ORDER BY 1, 2"""), c)
         c.rollback()
@@ -229,11 +256,11 @@ def main():
         for t in [t for t in tables if plan.get(t)] + ["udm_defect_reference", "dlm_defect_case"]:
             if t == "udm_defect_reference":
                 sql = (f"SELECT r.* FROM {sch}.udm_defect_reference r JOIN fu_map m ON m.pre = {k_pre('r.defect_id')} "
-                       f"AND (m.s = '*' OR m.s = substring(r.defect_id from '_P[0-9]_?C[0-9]_(S[0-9]+)_')) WHERE r.is_deleted = false")
+                       f"AND (m.s = '*' OR m.s = substring(r.defect_id from '_P[0-9]_?C[0-9]_(S[0-9]+)(_|/|$)')) WHERE r.is_deleted = false")
             elif t == "dlm_defect_case":
                 sql = (f"SELECT cs.* FROM {sch}.dlm_defect_case cs JOIN {sch}.udm_defect_reference r ON r.id = cs.defect_reference_id "
                        f"JOIN fu_map m ON m.pre = {k_pre('r.defect_id')} AND (m.s = '*' OR m.s = substring(r.defect_id from "
-                       f"'_P[0-9]_?C[0-9]_(S[0-9]+)_')) WHERE r.is_deleted = false")
+                       f"'_P[0-9]_?C[0-9]_(S[0-9]+)(_|/|$)')) WHERE r.is_deleted = false")
             else:
                 sql = f"SELECT t.* FROM {sch}.\"{t}\" t JOIN fu_map m ON {join_cond(T[t])}"
             n = 0
@@ -268,8 +295,13 @@ def main():
             if not plan.get(t):
                 continue
             cl = list(T[t])
+            for u in uqs.get(t, []):
+                c.execute(text(f"UPDATE {sch}.\"{t}\" t SET \"{u}\" = t.\"{u}\" || '{SUFFIX}' FROM fu_map m "
+                               f"WHERE {join_cond(cl)} AND t.\"{u}\" IS NOT NULL"))
+            sel = [set_expr(x, T[t][x], src=(f"regexp_replace(t.\"{x}\", '{SUFFIX}$', '')" if x in uqs.get(t, []) else None))
+                   for x in cl]
             n = c.execute(text(f"INSERT INTO {sch}.\"{t}\" ({', '.join(chr(34) + x + chr(34) for x in cl)}) "
-                               f"SELECT {', '.join(set_expr(x, T[t][x]) for x in cl)} FROM {sch}.\"{t}\" t "
+                               f"SELECT {', '.join(sel)} FROM {sch}.\"{t}\" t "
                                f"JOIN fu_map m ON {join_cond(cl)}")).rowcount
             print(f"   copied   {t:<32} {n:>10,}", flush=True); done[t] = n
         for t in tables:                                           # the others: update in place
@@ -290,9 +322,9 @@ def main():
             if n != plan[t]:
                 raise SystemExit(f"STOP: {t} changed {n} != dry run {plan[t]} -> ROLLBACK")
         # DHMS: cases first (they are found through the old defect_id), then references
-        rk = (f"m.pre = {k_pre('r.defect_id')} AND (m.s = '*' OR m.s = substring(r.defect_id from '_P[0-9]_?C[0-9]_(S[0-9]+)_')) "
+        rk = (f"m.pre = {k_pre('r.defect_id')} AND (m.s = '*' OR m.s = substring(r.defect_id from '_P[0-9]_?C[0-9]_(S[0-9]+)(_|/|$)')) "
               f"AND r.is_deleted = false")
-        newid = "m.new_us || substr(r.defect_id, length(m.old_us) + 1)"
+        newid = "replace(r.defect_id, m.old_us || '_P', m.new_us || '_P')"
         exists = (f"EXISTS (SELECT 1 FROM {sch}.udm_defect_reference x WHERE x.defect_collection = r.defect_collection "
                   f"AND x.defect_id = {newid})")
         n_sd = c.execute(text(f"UPDATE {sch}.dlm_defect_case cs SET is_deleted = true, deleted_at = now() FROM {sch}.udm_defect_reference r, "

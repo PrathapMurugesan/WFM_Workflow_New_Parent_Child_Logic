@@ -109,8 +109,12 @@ def set_expr(col, dtype, a="t", src=None):
     return v
 
 
+LIKES_SQL = None          # ARRAY['N\_04007\_11001\_MH\_P%', ...] of the old UPCs, set in main(): cheap pre-filter
+
+
 def join_cond(cols, a="t"):
-    return (f"m.pre = {k_pre(a + '.id')} AND (m.s = '*' OR m.s = {k_s(cols, a)})")
+    pre = f"{a}.id::text LIKE ANY({LIKES_SQL}) AND " if LIKES_SQL else ""
+    return pre + f"m.pre = {k_pre(a + '.id')} AND (m.s = '*' OR m.s = {k_s(cols, a)})"
 
 
 def main():
@@ -190,6 +194,8 @@ def main():
 
     map_cols = ["pre", "s", "old_us", "new_us", "new_upc", "old_key", "old_mid", "new_mid"] + ["new_" + x for x in SCOPE + ["contractor_id", "ae_ie_id"]]
     olds, news = sorted(set(M.pre)), sorted(set(M.new_pre))
+    global LIKES_SQL
+    LIKES_SQL = "ARRAY[" + ", ".join("'" + u.replace("_", "\\_") + "\\_P%'" for u in sorted(set(M.old_us))) + "]"
 
     def make_map(c):
         c.execute(text(f"CREATE TEMP TABLE fu_map ({', '.join(x + ' text' for x in map_cols)}) ON COMMIT DROP"))
@@ -329,7 +335,7 @@ def main():
             if n != plan[t]:
                 raise SystemExit(f"STOP: {t} changed {n} != dry run {plan[t]} -> ROLLBACK")
         # DHMS: cases first (they are found through the old defect_id), then references
-        rk = (f"m.pre = {k_pre('r.defect_id')} AND (m.s = '*' OR m.s = substring(r.defect_id from '_P[0-9]_?C[0-9]_(S[0-9]+)(_|/|$)')) "
+        rk = (f"r.defect_id LIKE ANY({LIKES_SQL}) AND m.pre = {k_pre('r.defect_id')} AND (m.s = '*' OR m.s = substring(r.defect_id from '_P[0-9]_?C[0-9]_(S[0-9]+)(_|/|$)')) "
               f"AND r.is_deleted = false")
         newid = "replace(r.defect_id, m.old_us || '_P', m.new_us || '_P')"
         exists = (f"EXISTS (SELECT 1 FROM {sch}.udm_defect_reference x WHERE x.defect_collection = r.defect_collection "

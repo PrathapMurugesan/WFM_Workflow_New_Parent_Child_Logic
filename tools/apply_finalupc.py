@@ -207,6 +207,11 @@ def main():
         c.execute(text(f"INSERT INTO fu_map VALUES ({', '.join(':' + x for x in map_cols)})"),
                   [{x: (None if pd.isna(r[x]) else str(r[x])) for x in map_cols} for _, r in M.iterrows()])
 
+    if a.apply:
+        if stop:
+            print("STOP:\n  " + "\n  ".join(stop)); sys.exit(1)
+        return fast_apply(a, engine, sch, T, tables, fks, referenced, fk_cols, uqs, M, olds, news, make_map)
+
     # ---------------- dry run: one scan per table
     rows, plan = [], {}
     likes = sorted({p.rsplit("_P", 1)[0].replace("_", "\\_") + "\\_P%" for p in olds + news})
@@ -376,6 +381,155 @@ def main():
         if (n_rr, n_rd) != (want_r, want_sd):
             raise SystemExit(f"STOP: references renamed/soft-deleted {n_rr}/{n_rd} != dry run {want_r}/{want_sd} -> ROLLBACK")
     print(f"DONE: committed. Backup s3://{BUCKET}/{bk}/   Next: S3 silver for these surveys, then re-run gold.")
+
+
+def backup_sql(c, sql, s3, key_prefix):
+    """stream a query to S3 parquet parts (no local disk). Returns rows."""
+    n = 0
+    for i, d in enumerate(pd.read_sql(text(sql), c, chunksize=200000)):
+        for x in d.columns:
+            if d[x].dtype == object:
+                if d[x].map(lambda v: isinstance(v, (dict, list))).any():
+                    d[x] = d[x].map(lambda v: json.dumps(v, default=str) if isinstance(v, (dict, list)) else v)
+                d[x] = d[x].astype("string")
+        buf = io.BytesIO(); d.to_parquet(buf, index=False)
+        s3.put_object(Bucket=BUCKET, Key=f"{key_prefix}/part{i:04d}.parquet", Body=buf.getvalue()); n += len(d)
+    return n
+
+
+def fast_apply(a, engine, sch, T, tables, fks, referenced, fk_cols, uqs, M, olds, news, make_map):
+    """One transaction. Each table is scanned ONCE (cheap LIKE pre-filter, regex only on the survey rows) into a temp
+    id list; checks, backup, copy / update / mark / delete then go through that list by primary key."""
+    s3 = boto3.client("s3"); stamp = time.strftime("%Y%m%d_%H%M%S"); bk = f"{BACKUP}/{stamp}"
+    s3.put_object(Bucket=BUCKET, Key=f"{bk}/map.csv", Body=M.to_csv(index=False).encode())
+    likes_all = "ARRAY[" + ", ".join(sorted({"'" + p.rsplit("_P", 1)[0].replace("_", "\\_") + "\\_P%'" for p in olds + news})) + "]"
+    multi = set(M[M.s != "*"].pre) - set(M[M.s == "*"].pre)
+    t_start = time.time()
+    with engine.begin() as c:
+        c.execute(text("SET LOCAL statement_timeout = '7200s'"))
+        make_map(c)
+        plan, stop = {}, []
+        for i, t in enumerate(tables):                             # ---- the one scan per table
+            t0 = time.time(); cl = T[t]
+            c.execute(text(f"CREATE TEMP TABLE fx_{i} ON COMMIT DROP AS SELECT t.id::text AS rid, {k_pre('t.id')} AS pre, "
+                           f"{k_s(cl)} AS s FROM {sch}.\"{t}\" t WHERE t.id::text LIKE ANY({likes_all})"))
+            c.execute(text(f"CREATE TEMP TABLE fi_{i} ON COMMIT DROP AS SELECT x.rid, m.* FROM fx_{i} x JOIN fu_map m "
+                           f"ON m.pre = x.pre AND (m.s = '*' OR m.s = x.s)"))
+            c.execute(text(f"CREATE INDEX ON fi_{i} (rid)")); c.execute(text(f"ANALYZE fi_{i}"))
+            n = c.execute(text(f"SELECT count(*) FROM fi_{i}")).scalar(); plan[t] = n
+            tgt = c.execute(text(f"SELECT count(*) FROM fx_{i} WHERE pre = ANY(CAST(:n AS text[]))"), {"n": news}).scalar()
+            if tgt:
+                stop.append(f"{t}: {tgt} rows already under a target UPC/phase/cycle")
+            nos = c.execute(text(f"SELECT count(*) FROM fx_{i} WHERE pre = ANY(CAST(:m AS text[])) AND s IS NULL"),
+                            {"m": sorted(multi)}).scalar() if multi else 0
+            if nos:
+                stop.append(f"{t}: {nos} rows of a multi-stretch survey without a stretch tag")
+            print(f"   scan {t:<32} {n:>10,} rows move   ({time.time() - t0:.0f}s)", flush=True)
+        # index joins from here on: the big tables are only touched by primary key
+        c.execute(text("SET LOCAL enable_seqscan = off")); c.execute(text("SET LOCAL enable_hashjoin = off"))
+        c.execute(text("SET LOCAL enable_mergejoin = off"))
+        idx = {t: i for i, t in enumerate(tables)}
+        for (pt, pc) in sorted(fk_cols):
+            if plan.get(pt):
+                bad = c.execute(text(f"SELECT count(*) FROM fi_{idx[pt]} m JOIN {sch}.\"{pt}\" t ON t.id::text = m.rid "
+                                     f"WHERE t.{pc} IS NOT NULL AND position(m.old_us || '_P' in t.{pc}) = 0")).scalar()
+                if bad:
+                    stop.append(f"{pt}.{pc}: {bad} rows without the old UPC in the value (copy would collide)")
+        # DHMS references of the moved rows (trigram index on defect_id)
+        c.execute(text("SET LOCAL enable_seqscan = on"))
+        rk = (f"r.defect_id LIKE ANY({LIKES_SQL}) AND m.pre = {k_pre('r.defect_id')} AND (m.s = '*' OR m.s = "
+              f"substring(r.defect_id from '_P[0-9]_?C[0-9]_(S[0-9]+)(_|/|$)')) AND r.is_deleted = false")
+        newid = "replace(r.defect_id, m.old_us || '_P', m.new_us || '_P')"
+        c.execute(text(f"CREATE TEMP TABLE fr ON COMMIT DROP AS SELECT r.id AS ref_id, r.defect_collection, r.defect_id, m.*, "
+                       f"EXISTS (SELECT 1 FROM {sch}.udm_defect_reference x WHERE x.defect_collection = r.defect_collection "
+                       f"AND x.defect_id = {newid}) AS new_exists FROM {sch}.udm_defect_reference r JOIN fu_map m ON {rk}"))
+        c.execute(text("CREATE INDEX ON fr (ref_id)")); c.execute(text("ANALYZE fr"))
+        c.execute(text("SET LOCAL enable_seqscan = off"))
+        nref, nex = c.execute(text("SELECT count(*), count(*) FILTER (WHERE new_exists) FROM fr")).one()
+        print(f"   DHMS references of the moved rows: {nref:,} (new id already exists: {nex:,})", flush=True)
+        print(f"   DLM rows to move: {sum(plan.values()):,}   mode dlm={a.dlm} dhms={a.dhms}", flush=True)
+        if stop:
+            raise SystemExit("STOP (rolled back, nothing changed):\n  " + "\n  ".join(stop))
+        # ---- backup (inside the transaction, by primary key)
+        for t in tables:
+            if plan.get(t):
+                n = backup_sql(c, f"SELECT t.* FROM fi_{idx[t]} m JOIN {sch}.\"{t}\" t ON t.id::text = m.rid", s3, f"{bk}/{t}")
+                print(f"   backup {t:<32} {n:>10,}", flush=True)
+        n = backup_sql(c, f"SELECT r.* FROM fr JOIN {sch}.udm_defect_reference r ON r.id = fr.ref_id", s3, f"{bk}/udm_defect_reference")
+        n2 = backup_sql(c, f"SELECT cs.* FROM fr JOIN {sch}.dlm_defect_case cs ON cs.defect_reference_id = fr.ref_id", s3, f"{bk}/dlm_defect_case")
+        print(f"   backup udm_defect_reference {n:,}, dlm_defect_case {n2:,}   -> s3://{BUCKET}/{bk}/", flush=True)
+        # ---- DLM
+        order = [t for t in tables if t in referenced]
+        while True:
+            moved = False
+            for _, f in fks.iterrows():
+                if f.child in order and f.parent in order and order.index(f.child) < order.index(f.parent):
+                    order.remove(f.parent); order.insert(order.index(f.child), f.parent); moved = True
+            if not moved:
+                break
+        copy_tabs = order + ([t for t in tables if t not in order] if a.dlm == "keep-deleted" else [])
+        for t in copy_tabs:
+            if not plan.get(t):
+                continue
+            i, cl = idx[t], list(T[t])
+            for u in uqs.get(t, []):
+                c.execute(text(f"UPDATE {sch}.\"{t}\" t SET \"{u}\" = t.\"{u}\" || '{SUFFIX}' FROM fi_{i} m "
+                               f"WHERE t.id::text = m.rid AND t.\"{u}\" IS NOT NULL"))
+            sel = [set_expr(x, T[t][x], src=(f"regexp_replace(t.\"{x}\", '{SUFFIX}$', '')" if x in uqs.get(t, []) else None)) for x in cl]
+            n = c.execute(text(f"INSERT INTO {sch}.\"{t}\" ({', '.join(chr(34) + x + chr(34) for x in cl)}) "
+                               f"SELECT {', '.join(sel)} FROM fi_{i} m JOIN {sch}.\"{t}\" t ON t.id::text = m.rid")).rowcount
+            print(f"   copied   {t:<32} {n:>10,}", flush=True)
+            if n != plan[t]:
+                raise SystemExit(f"STOP: {t} copied {n} != {plan[t]} -> ROLLBACK")
+        for t in tables:                                           # move mode: update in place
+            if not plan.get(t) or t in copy_tabs:
+                continue
+            cl = list(T[t]); sets = [x for x in cl if x in ID_COLS + UPC_COLS]
+            n = c.execute(text(f"UPDATE {sch}.\"{t}\" t SET {', '.join(chr(34) + x + chr(34) + ' = ' + set_expr(x, T[t][x]) for x in sets)} "
+                               f"FROM fi_{idx[t]} m WHERE t.id::text = m.rid")).rowcount
+            print(f"   updated  {t:<32} {n:>10,}", flush=True)
+            if n != plan[t]:
+                raise SystemExit(f"STOP: {t} updated {n} != {plan[t]} -> ROLLBACK")
+        for t in reversed(copy_tabs):                              # old rows: kept with is_deleted, or deleted
+            if not plan.get(t):
+                continue
+            i = idx[t]
+            if a.dlm == "keep-deleted" and "is_deleted" in T[t]:
+                sets_ = "is_deleted = true" + (", deleted_at = now()" if "deleted_at" in T[t] else "")
+                n = c.execute(text(f"UPDATE {sch}.\"{t}\" t SET {sets_} FROM fi_{i} m WHERE t.id::text = m.rid")).rowcount
+                what = "old rows is_deleted"
+            else:
+                n = c.execute(text(f"DELETE FROM {sch}.\"{t}\" t USING fi_{i} m WHERE t.id::text = m.rid")).rowcount
+                what = "deleted old rows"
+            print(f"   {what:<19} {t:<28} {n:>10,}", flush=True)
+            if n != plan[t]:
+                raise SystemExit(f"STOP: {t} {what} {n} != {plan[t]} -> ROLLBACK")
+        # ---- DHMS (by primary key through fr)
+        if a.dhms == "deactivate":
+            n_sd = c.execute(text(f"UPDATE {sch}.dlm_defect_case cs SET is_deleted = true, deleted_at = now() FROM fr "
+                                  f"WHERE cs.defect_reference_id = fr.ref_id")).rowcount
+            n_rd = c.execute(text(f"UPDATE {sch}.udm_defect_reference r SET is_deleted = true, deleted_at = now() FROM fr "
+                                  f"WHERE r.id = fr.ref_id")).rowcount
+            n_cs = n_rr = 0
+            want = (0, nref)
+        else:
+            n_sd = c.execute(text(f"UPDATE {sch}.dlm_defect_case cs SET is_deleted = true, deleted_at = now() FROM fr "
+                                  f"WHERE cs.defect_reference_id = fr.ref_id AND fr.new_exists")).rowcount
+            sets = ["upc = fr.new_upc"] + [f"{x} = coalesce(fr.new_{x}::uuid, cs.{x})" for x in SCOPE]
+            if a.reassign_contractor:
+                sets += ["contractor_id = fr.new_contractor_id::uuid", "ae_ie_id = fr.new_ae_ie_id::uuid"]
+            n_cs = c.execute(text(f"UPDATE {sch}.dlm_defect_case cs SET {', '.join(sets)} FROM fr "
+                                  f"WHERE cs.defect_reference_id = fr.ref_id AND NOT fr.new_exists")).rowcount
+            n_rd = c.execute(text(f"UPDATE {sch}.udm_defect_reference r SET is_deleted = true, deleted_at = now() FROM fr "
+                                  f"WHERE r.id = fr.ref_id AND fr.new_exists")).rowcount
+            n_rr = c.execute(text(f"UPDATE {sch}.udm_defect_reference r SET defect_id = replace(fr.defect_id, fr.old_us || '_P', "
+                                  f"fr.new_us || '_P'), upc = fr.new_upc, ro_id = coalesce(fr.new_region_id::uuid, r.ro_id), "
+                                  f"piu_id = coalesce(fr.new_piu_id::uuid, r.piu_id) FROM fr WHERE r.id = fr.ref_id AND NOT fr.new_exists")).rowcount
+            want = (nref - nex, nex)
+        print(f"   DHMS: cases updated {n_cs:,}, cases soft-deleted {n_sd:,}, references renamed {n_rr:,}, soft-deleted {n_rd:,}", flush=True)
+        if (n_rr, n_rd) != want:
+            raise SystemExit(f"STOP: references renamed/soft-deleted {n_rr}/{n_rd} != {want} -> ROLLBACK")
+    print(f"DONE: committed in {time.time() - t_start:.0f}s. Backup s3://{BUCKET}/{bk}/   Next: re-run gold for these surveys.")
 
 
 if __name__ == "__main__":

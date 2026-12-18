@@ -119,6 +119,9 @@ def main():
     ap.add_argument("--only", help="old (pushed) UPC")
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--reassign-contractor", action="store_true", help="also set contractor_id / ae_ie_id of the cases")
+    ap.add_argument("--dhms", choices=["rename", "deactivate"], default="rename",
+                    help="rename: references / cases follow the rows in place (history kept). deactivate: the old "
+                         "references and their cases get is_deleted = true; DHMS creates new ones for the new ids")
     ap.add_argument("--db-name", default="dhms_production")
     ap.add_argument("--out", default=f"s3://{BUCKET}/DHMS/NSV/push_reports/finalupc_check/finalupc_apply",
                     help="prefix of the output CSVs: s3://bucket/key-prefix (default, nothing on local disk) or a local path")
@@ -242,7 +245,11 @@ def main():
     print("\nDHMS references / cases (new_id_exists = old reference is soft-deleted instead of renamed):\n" + ref.to_string(index=False))
     print(f"\nDLM rows to move: {sum(plan.values()):,}   references: {int(ref.refs.sum()):,} "
           f"(rename {int(ref.refs.sum() - ref.new_id_exists.sum()):,}, soft-delete {int(ref.new_id_exists.sum()):,})")
-    print(f"contractor / AE-IE of the cases: {'set from the target master' if a.reassign_contractor else 'NOT changed (--reassign-contractor)'}")
+    if a.dhms == "deactivate":
+        print(f"DHMS mode deactivate: all {int(ref.refs.sum()):,} references and their cases -> is_deleted = true "
+              f"(DHMS creates new ones; case status / assignment history does not carry over)")
+    else:
+        print(f"contractor / AE-IE of the cases: {'set from the target master' if a.reassign_contractor else 'NOT changed (--reassign-contractor)'}")
     if stop:
         print("STOP:\n  " + "\n  ".join(stop)); sys.exit(1)
     if not a.apply:
@@ -327,6 +334,8 @@ def main():
         newid = "replace(r.defect_id, m.old_us || '_P', m.new_us || '_P')"
         exists = (f"EXISTS (SELECT 1 FROM {sch}.udm_defect_reference x WHERE x.defect_collection = r.defect_collection "
                   f"AND x.defect_id = {newid})")
+        if a.dhms == "deactivate":                                 # every old reference / case is deactivated
+            exists = "TRUE"
         n_sd = c.execute(text(f"UPDATE {sch}.dlm_defect_case cs SET is_deleted = true, deleted_at = now() FROM {sch}.udm_defect_reference r, "
                               f"fu_map m WHERE cs.defect_reference_id = r.id AND {rk} AND {exists}")).rowcount
         sets = ["upc = m.new_upc"] + [f"{x} = coalesce(m.new_{x}::uuid, cs.{x})" for x in SCOPE]
@@ -341,6 +350,8 @@ def main():
                               f"FROM fu_map m WHERE {rk}")).rowcount
         print(f"   DHMS: cases updated {n_cs:,}, cases soft-deleted {n_sd:,}, references renamed {n_rr:,}, soft-deleted {n_rd:,}")
         want_r, want_sd = int(ref.refs.sum() - ref.new_id_exists.sum()), int(ref.new_id_exists.sum())
+        if a.dhms == "deactivate":
+            want_r, want_sd = 0, int(ref.refs.sum())
         if (n_rr, n_rd) != (want_r, want_sd):
             raise SystemExit(f"STOP: references renamed/soft-deleted {n_rr}/{n_rd} != dry run {want_r}/{want_sd} -> ROLLBACK")
     print(f"DONE: committed. Backup s3://{BUCKET}/{bk}/   Next: S3 silver for these surveys, then re-run gold.")

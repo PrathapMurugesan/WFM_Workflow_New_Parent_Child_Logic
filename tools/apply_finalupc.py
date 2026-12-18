@@ -412,7 +412,8 @@ def fast_apply(a, engine, sch, T, tables, fks, referenced, fk_cols, uqs, M, olds
         for i, t in enumerate(tables):                             # ---- the one scan per table
             t0 = time.time(); cl = T[t]
             c.execute(text(f"CREATE TEMP TABLE fx_{i} ON COMMIT DROP AS SELECT t.id::text AS rid, {k_pre('t.id')} AS pre, "
-                           f"{k_s(cl)} AS s FROM {sch}.\"{t}\" t WHERE t.id::text LIKE ANY({likes_all})"))
+                           f"{k_s(cl)} AS s FROM {sch}.\"{t}\" t WHERE t.id::text LIKE ANY({likes_all})"
+                           + (" AND NOT coalesce(t.is_deleted, false)" if "is_deleted" in cl else "")))   # re-run safe
             c.execute(text(f"CREATE TEMP TABLE fi_{i} ON COMMIT DROP AS SELECT x.rid, m.* FROM fx_{i} x JOIN fu_map m "
                            f"ON m.pre = x.pre AND (m.s = '*' OR m.s = x.s)"))
             c.execute(text(f"CREATE INDEX ON fi_{i} (rid)")); c.execute(text(f"ANALYZE fi_{i}"))

@@ -1,0 +1,19 @@
+upc,phase,cycle,include,reason
+N/02021/04003/UP,1,2,yes,copied dataset (37064-row block 2.8-61.5 km in MP)
+N/02026/06003/AS,1,1,yes,copied dataset (37064-row block)
+N/08050/01003/UP,1,1,yes,copied dataset (37064-row block)
+N/08067/03001/BR,1,1,yes,copied dataset (37064-row block)
+N/15001/01001/WB,1,1,yes,copied dataset (37064-row block)
+N/02005/04001/UP,1,2,yes,copied dataset (37064-row block)
+N/02026/01004/AS,1,1,yes,copied dataset (37064-row block)
+N/05029/02001/MP,1,1,check,near-identical block (37056 rows) - GPS in MP, may be the original
+N/02021/04003/UP,1,1,yes,stub (12 rows 99970-100000)
+N/04019/07001/UP,1,1,yes,stub (12 rows)
+N/04019/08001/UP,1,1,yes,stub (12 rows)
+N/08020/01001/UP,1,1,yes,stub (12 rows)
+N/04005/08001/MH,1,2,yes,stub (562 rows)
+N/02008/09001/UP,1,1,check,identical to N/02005/10002/UP P1C1 - one is a copy
+N/02005/10002/UP,1,1,check,identical to N/02008/09001/UP P1C1 - one is a copy
+N/05012/01005/PB,2,2,yes,synthetic data (round counts; pushed from N/05012/01018/PB)
+N/01007/04002/DL,1,1,yes,DHMS item 6: UPC not in master
+N/01007/04002/DL,1,2,yes,DHMS item 6: UPC not in master

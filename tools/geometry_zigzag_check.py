@@ -83,6 +83,19 @@ def find_raw_d4(s, u, override=None):
     the same Zone / Phase / Cycle whose name has the UPC's numbers (a survey pushed under another / re-keyed UPC),
     any table file in it whose name looks like the D4 data sheet. Prints what it saw."""
     nums = re.findall(r"\d{4,5}", u)
+    if override and not override.startswith("s3://"):          # local bronze output (temporary extraction)
+        files = [str(p) for p in Path(override).rglob("*")
+                 if p.suffix.lower() in (".parquet", ".csv", ".xlsx") and "/meta/" not in p.as_posix()
+                 and re.search(r"defect.?report|data.?sheet", p.name, re.I)
+                 and not re.search(r"pothole|image|crack", p.name, re.I)]
+        best = {}
+        for f in files:                                        # one per stem: parquet > csv > xlsx
+            stem, ext = f.rsplit(".", 1)
+            rank = {"parquet": 0, "csv": 1, "xlsx": 2}[ext.lower()]
+            if stem not in best or rank < best[stem][0]:
+                best[stem] = (rank, f)
+        print(f"  local bronze {override}: {[Path(f).name for _, f in best.values()] or 'no D4 data sheet file'}")
+        return [f for _, f in best.values()]
     if override:
         roots = [override.replace(f"s3://{BUCKET}/", "").rstrip("/") + "/"]
     else:

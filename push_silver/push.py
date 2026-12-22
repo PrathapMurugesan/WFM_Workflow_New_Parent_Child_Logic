@@ -47,6 +47,7 @@ from dhms_push.silver import read_silver, silver_folder
 from dhms_push.survey import scope_note, scope_sql, scope_values, survey_of
 from dhms_push.upc_override import override_upc
 from dhms_push.fit_text import fit_frame
+from dhms_push.pothole_filter import filter_potholes
 
 
 def main() -> int:
@@ -71,6 +72,9 @@ def main() -> int:
     ap.add_argument("--copy", action="store_true",
                     help="write with Postgres COPY instead of INSERT ... VALUES (faster; same rows and values, "
                          "dhms_push/copy_load.py)")
+    ap.add_argument("--all-potholes", action="store_true",
+                    help="push every pothole; default: only area_sqm > config.POTHOLE_MIN_AREA_SQM AND "
+                         "nsv.max_depth_mm > config.POTHOLE_MIN_DEPTH_MM (dhms_push/pothole_filter.py)")
     a = ap.parse_args()
 
     db = config.load_db_settings(a.db, a.schema)
@@ -88,6 +92,9 @@ def main() -> int:
         print(f"No silver files found in {folder}")
         return 2
     survey = survey_of(frames, folder)
+    pot_note = None
+    if not a.all_potholes and frames.get("master_pothole") is not None:
+        frames["master_pothole"], pot_note = filter_potholes(frames["master_pothole"])
     upc_note = None
     if a.upc:
         if not survey["upc"]:
@@ -106,6 +113,8 @@ def main() -> int:
     print(f"Silver  {folder}")
     if upc_note:
         print(upc_note)
+    if pot_note:
+        print(pot_note)
     print(f"Survey  UPC {survey['upc']} | phase {survey['phase']} | cycle {survey['cycle']}")
     if a.prefix_ids:
         changed = prefix_ids(frames, survey)

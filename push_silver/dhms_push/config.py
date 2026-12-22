@@ -33,6 +33,11 @@ TARGETS = [
     # DL (master_line_dl, child_line_dl, master_point): not included yet
 ]
 
+# ── master_pothole: only real potholes are pushed (push.py --all-potholes pushes every row) ─────────────────
+#   kept when area_sqm > POTHOLE_MIN_AREA_SQM AND nsv.max_depth_mm > POTHOLE_MIN_DEPTH_MM; blank area / depth -> dropped
+POTHOLE_MIN_AREA_SQM = 0.1
+POTHOLE_MIN_DEPTH_MM = 100.0
+
 # ── Project ids: column in the pushed tables ← column of the project master row of the UPC ───────────────
 # The master is read from the SAME database the push goes to, so the ids always belong to that database.
 ID_COLUMNS = {

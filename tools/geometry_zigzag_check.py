@@ -128,6 +128,24 @@ def find_raw_d4(s, u, override=None):
     return [f for _, f in best.values()]
 
 
+def backup_geometry(key):
+    """geometry_child as it was BEFORE tools/patch_lane_correction_s3.py patched the silver (the patch copies every
+    changed file to Silver/_backup_lane_correction/<time>/<same key>) = the D4 lane GPS without correction.
+    Oldest backup first (the one taken before the first patch). (s3 key, DataFrame) or (None, None)."""
+    rel = key.split("DHMS/NSV/Silver/", 1)[1]
+    for t in sorted(subdirs("DHMS/NSV/Silver/_backup_lane_correction/")):
+        for k in (f"{t}{key}", f"{t}{rel}"):        # patch tool: <root>/_backup.../<stamp>/<full key>
+            if exists(k):
+                return k, pd.read_parquet(io.BytesIO(s3.get_object(Bucket=BUCKET, Key=k)["Body"].read()))
+    return None, None
+
+
+def geom_as_d4(g):
+    """geometry_child columns -> the d4_long names correct_d4_long() takes"""
+    return g.rename(columns={"start_latitude": "start_lat", "start_longitude": "start_long",
+                             "end_latitude": "end_lat", "end_longitude": "end_long"})
+
+
 def norm(df, kind):
     """lane, ch (10 m floor), s, e, slat, slon, elat, elon - one row per lane per 10 m (first, as silver does)"""
     if df is None or df.empty:
@@ -376,6 +394,19 @@ def main():
                 cols = [c for c in ["lane", "status", "reason", "merged_km", "corrected_km", "max_shift_m", "rows_moved",
                                     "max_row_shift_m"] if c in audit]
                 print("  lane correction audit:\n" + "\n".join("    " + l for l in audit[cols].to_string(index=False).splitlines()))
+        else:
+            bk, bg = backup_geometry(s["key"])
+            print(f"RAW    = silver geometry_child before the lane-correction patch: "
+                  f"{'s3://' + BUCKET + '/' + bk if bk else 'NO BACKUP FOUND'}")
+            if bg is not None:
+                srcs["RAW"] = norm(bg, "geom")
+                fixed, audit = correct_d4_long(geom_as_d4(bg), tag, config.LANE_CORRECTION_PARAMS)
+                srcs["CORR"] = norm(fixed, "d4")
+                if audit is not None and len(audit):
+                    cols = [c for c in ["lane", "status", "reason", "merged_km", "corrected_km", "max_shift_m",
+                                        "rows_moved", "max_row_shift_m"] if c in audit]
+                    print("  lane correction audit (re-run on RAW):\n"
+                          + "\n".join("    " + l for l in audit[cols].to_string(index=False).splitlines()))
         srcs["SILVER"] = norm(sil_raw, "geom")
         if a.db:
             d = db_rows(u, s["phase"], s["cycle"])

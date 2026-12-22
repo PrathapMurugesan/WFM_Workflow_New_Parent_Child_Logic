@@ -78,6 +78,48 @@ def find_surveys(u):
     return res
 
 
+def find_raw_d4(s, u, override=None):
+    """bronze D4 10 m report when the standard folder has none: --bronze <s3 prefix>, else every Bronze folder of
+    the same Zone / Phase / Cycle whose name has the UPC's numbers (a survey pushed under another / re-keyed UPC),
+    any table file in it whose name looks like the D4 data sheet. Prints what it saw."""
+    nums = re.findall(r"\d{4,5}", u)
+    if override:
+        roots = [override.replace(f"s3://{BUCKET}/", "").rstrip("/") + "/"]
+    else:
+        roots = []
+        for z in subdirs("DHMS/NSV/Bronze/"):
+            if not re.search(rf"zone={re.escape(s['zone'])}/$", z, re.I):
+                continue
+            for p in subdirs(z):
+                if not re.search(rf"phase={s['phase']}/$", p, re.I):
+                    continue
+                for c in subdirs(p):
+                    if not re.search(rf"cycle={s['cycle']}/$", c, re.I):
+                        continue
+                    roots += [f for f in subdirs(c) if all(n in f.rsplit("/", 2)[-2] for n in nums)]
+    print(f"  bronze folders tried: {roots or 'none with ' + '+'.join(nums)}")
+    cand = []
+    for r in roots:
+        keys = [o["Key"] for page in s3.get_paginator("list_objects_v2").paginate(Bucket=BUCKET, Prefix=r)
+                for o in page.get("Contents", [])]
+        tab = [k for k in keys if re.search(r"\.(parquet|csv|xlsx)$", k, re.I) and "/meta/" not in k]
+        print(f"  {r}: {len(keys)} files, table files: {[k.rsplit('/', 1)[-1] for k in tab][:25]}")
+        d4 = [k for k in tab if re.search(r"(^|/)d4/", k, re.I) or "d4" in k.rsplit("/", 1)[-1].lower()]
+        good = [k for k in d4 if re.search(r"defect.?report|data.?sheet", k.rsplit("/", 1)[-1], re.I)
+                and not re.search(r"pothole|image|crack", k.rsplit("/", 1)[-1], re.I)]
+        runs = sorted({m.group(0) for k in good for m in [re.search(r"run=[^/]+", k)] if m})
+        if runs:
+            good = [k for k in good if runs[-1] in k]
+        cand += [f"s3://{BUCKET}/{k}" for k in good]
+    best = {}
+    for f in cand:                                   # one per stem: parquet > csv > xlsx
+        stem, ext = f.rsplit(".", 1)
+        rank = {"parquet": 0, "csv": 1, "xlsx": 2}[ext.lower()]
+        if stem not in best or rank < best[stem][0]:
+            best[stem] = (rank, f)
+    return [f for _, f in best.values()]
+
+
 def norm(df, kind):
     """lane, ch (10 m floor), s, e, slat, slon, elat, elon - one row per lane per 10 m (first, as silver does)"""
     if df is None or df.empty:
@@ -126,7 +168,10 @@ def lane_metrics(d):
         gap = np.full(len(g), np.nan)
         j = np.where(next_ok)[0]
         if len(j):
-            gap[j] = np.hypot(X[j + 1] - g["x1"].values[j], Y[j + 1] - g["y1"].values[j])
+            # L rows run start -> end with the chainage, R rows (decreasing) the other way: end of a row meets the
+            # start of the next row OR the start of a row meets the end of the next one - the smaller is the gap
+            X1, Y1 = g["x1"].values, g["y1"].values
+            gap[j] = np.minimum(np.hypot(X[j + 1] - X1[j], Y[j + 1] - Y1[j]), np.hypot(X[j] - X1[j + 1], Y[j] - Y1[j + 1]))
         g["zig"], g["gap"] = zig, gap
         g["seg"] = np.hypot(g["x1"] - g["x0"], g["y1"] - g["y0"])
         parts.append(g)
@@ -293,6 +338,7 @@ def main():
     ap.add_argument("--show", type=float, default=100, help="per-10 m table: +- metres around --at")
     ap.add_argument("--phase"); ap.add_argument("--cycle")
     ap.add_argument("--db", action="store_true", help="also prod geometry_child (slow)")
+    ap.add_argument("--bronze", help="s3 prefix of the survey's bronze folder when it is not the standard one")
     a = ap.parse_args()
     pd.set_option("display.width", 250); pd.set_option("display.max_columns", 40); pd.set_option("display.max_rows", 2000)
     u = under(a.upc)
@@ -309,6 +355,8 @@ def main():
         marker = s["key"].replace("dlm_kpi_new/geometry_child.parquet", "lane_correction.json")
         print(f"  lane_correction.json in silver folder: {'yes' if exists(marker) else 'no'}")
         files = bronze_d4_files(s, BRONZE_ROOT, u)
+        if not files:
+            files = find_raw_d4(s, u, a.bronze)
         print(f"RAW    bronze D4: {files or 'NOT FOUND'}")
         srcs = {}
         if files:

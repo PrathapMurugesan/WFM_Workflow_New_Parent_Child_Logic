@@ -97,6 +97,8 @@ def set_expr(col, dtype, a="t", src=None):
     _P (ids start with it: N_04007_11001_MH_P1_C3_...; parent defect_ids carry it inside:
     D/130525/N/N_04007_11001_MH_P1_C2_S2/345100/Ravelling/1565). src: expression to read instead of the column."""
     v = src or f"{a}.{col}"
+    if col == "updated_at":                  # DHMS sync is incremental on updated_at: the copies must be seen
+        return "now()"
     if col in ID_COLS and dtype in TEXT_TYPES:
         return f"replace({v}, m.old_us || '_P', m.new_us || '_P')"
     if col in UPC_COLS:
@@ -343,7 +345,8 @@ def main():
             if not plan.get(t):
                 continue
             if a.dlm == "keep-deleted" and "is_deleted" in T[t]:
-                sets_ = "is_deleted = true" + (", deleted_at = now()" if "deleted_at" in T[t] else "")
+                sets_ = ("is_deleted = true" + (", deleted_at = now()" if "deleted_at" in T[t] else "")
+                         + (", updated_at = now()" if "updated_at" in T[t] else ""))
                 n = c.execute(text(f"UPDATE {sch}.\"{t}\" t SET {sets_} FROM fu_map m WHERE {join_cond(list(T[t]))}")).rowcount
                 print(f"   old rows is_deleted {t:<24} {n:>10,}", flush=True)
             else:
@@ -496,7 +499,8 @@ def fast_apply(a, engine, sch, T, tables, fks, referenced, fk_cols, uqs, M, olds
                 continue
             i = idx[t]
             if a.dlm == "keep-deleted" and "is_deleted" in T[t]:
-                sets_ = "is_deleted = true" + (", deleted_at = now()" if "deleted_at" in T[t] else "")
+                sets_ = ("is_deleted = true" + (", deleted_at = now()" if "deleted_at" in T[t] else "")
+                         + (", updated_at = now()" if "updated_at" in T[t] else ""))
                 n = c.execute(text(f"UPDATE {sch}.\"{t}\" t SET {sets_} FROM fi_{i} m WHERE t.id::text = m.rid")).rowcount
                 what = "old rows is_deleted"
             else:

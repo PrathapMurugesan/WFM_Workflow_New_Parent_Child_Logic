@@ -386,3 +386,16 @@ class S3ReportStorage(ReportStorage):
         if isinstance(entry, tuple):
             return f"s3://{self.bucket}/{self.prefix}{entry[0]}!{entry[1].filename}"
         return f"s3://{self.bucket}/{self.prefix}{entry}"
+
+
+def optional_wfm_file(key, survey_id=None):
+    """Recognize known optional report references; unknown paths remain mandatory-safe."""
+    rel = _key_rel(key, survey_id)
+    parts = PurePosixPath(rel).parts
+    group = next((DELIVERABLE_FOLDER.match(p).group(1) for p in parts if DELIVERABLE_FOLDER.match(p)), None)
+    norm = _norm(split_upload_name(PurePosixPath(rel).name)[0])
+    if group in ("1", "3"):
+        return True                     # D1 optional; D3 not part of the pipeline (never copied)
+    if group == "4":
+        return any(x in norm for x in ("crripci", "crack", "pothole", "nhai one".replace(" ", ""), "inspectionsathi"))
+    return False

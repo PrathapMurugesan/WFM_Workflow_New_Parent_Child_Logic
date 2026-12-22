@@ -3,7 +3,7 @@ import pandas as pd
 
 from ris_kpi.ris_trends.categories import build_categories
 from ris_kpi.ris_trends.kpi_metrics import build_kpis
-from ris_kpi.ris_view.intermediate_10m import build_intermediate_10m, ca_only, cracking_10m, line_defect_10m
+from ris_kpi.ris_view.intermediate_10m import build_intermediate_10m, ca_only, line_defect_10m
 from ris_kpi.ris_view.view_table import build_view, pavement_group
 
 SURVEY = {"upc": "N/1", "zone": "B", "phase": "1", "cycle": "1", "source_system": "NSV", "detected_on": "2026-01-05"}
@@ -30,16 +30,15 @@ def test_intermediate_10m_flags_and_statuses():
     parent, ca, child = line_tables("1", ["1", "0"], "Closed")
     rough = line_defect_10m(parent, ca, ca_only(child, "As per IRC", "r"), "roughness")
     rut = line_defect_10m(*line_tables("0", ["1", "1"], "Open"), "rutting")
-    crack_ca = rows(id=["K1"], lane=["L1"], end_chainage=["40"], breach_flag=["1"], final_status=["Open"])
-    crack = cracking_10m(crack_ca, child.drop(columns="parent_id"))
-    m = build_intermediate_10m(rough, rut, crack)
+    m = build_intermediate_10m(rough, rut)
     assert m["roughness_ca_id"].tolist() == ["C1", "C1", "C2", "C2"]     # 10m end <= CA end, nearest
     assert m["roughness_final_flag"].tolist() == [1, 1, 0, 0]           # parent AND CA breach
     assert m["rutting_final_flag"].tolist() == [0, 0, 0, 0]             # parent not breached
-    assert m["cracking_final_flag"].tolist() == [1, 1, 1, 1]
+    assert not any(c.startswith("cracking_") for c in m.columns)
     assert m["roughness_status"].tolist() == ["Closed"] * 4
-    # Total: Closed only when every flagged defect of the row is Closed (cracking is Open here)
-    assert m["total_status"].tolist() == ["Open"] * 4 and m["length_m"].tolist() == [10.0] * 4
+    # Total: Closed only when every flagged defect of the row is Closed (cracking never counts)
+    assert m["total_status"].iloc[:2].tolist() == ["Closed", "Closed"]
+    assert m["total_status"].iloc[2:].isna().all() and m["length_m"].tolist() == [10.0] * 4
 
 
 def test_ca_only_drops_irc_rows():
@@ -71,18 +70,20 @@ def test_view_counts_lengths_and_statuses():
                                     & (view.pavement_type.isna() if p is None else view.pavement_type == p)].iloc[0]
     assert get("Roughness", "open").total_defects_ca == 1 and get("Roughness", "close").total_defects_ca == 1
     assert get("Roughness", "open").affected_length_ca_m == 10 and get("Roughness", "close").affected_length_ca_m == 10
-    assert get("Cracking", "open", "Cement Concrete").total_defects_ca == 1
-    assert get("Cracking", "open", "Asphalt").total_defects_ca == 1     # Hybrid counted as Asphalt
-    assert get("Cracking", "open", "Cement Concrete").affected_length_ca_m == 10
-    assert get("Pothole", "close", "Asphalt").total_defects_ca == 1
-    assert get("Total", "open").total_defects_ca == 3 and get("Total", "close").total_defects_ca == 2
+    assert not view.defect_type.isin(["Cracking"]).any()                     # Cracking never counted
+    # Pothole: breach_flag == 1 rows per status, pavement group Asphalt, no affected length
+    assert get("Pothole", "close", "Asphalt").total_defects_ca == 1 and get("Pothole", "open", "Asphalt").total_defects_ca == 0
+    assert get("Pothole", "close", "Asphalt").affected_length_ca_m == 0
+    # Total = Roughness + Pothole counts (Rutting / Ravelling not breached); length from roughness / rutting only
+    assert get("Total", "open").total_defects_ca == 1 and get("Total", "close").total_defects_ca == 2
     assert get("Total", "open").affected_length_ca_m == 10 and get("Total", "close").affected_length_ca_km == 0.01
     assert set(view.status) == {"open", "close"} and (view.upc_lane_length_km == 4.0).all()
 
 
 def test_pavement_group():
     pav = pd.Series(["Cement Concrete", " cememt concrete ", "Hybrid", None])
-    assert pavement_group("Cracking", pav).tolist() == ["Cement Concrete", "Cement Concrete", "Asphalt", "Asphalt"]
+    assert pavement_group("Pothole", pav).tolist() == ["Cement Concrete", "Cement Concrete", "Asphalt", "Asphalt"]
+    assert pavement_group("Cracking", pav).tolist() == ["", "", "", ""]       # Cracking: not a KPI defect
     assert pavement_group("Rutting", pav).tolist() == ["", "", "", ""]
 
 

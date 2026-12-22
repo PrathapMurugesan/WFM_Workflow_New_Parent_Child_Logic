@@ -196,8 +196,8 @@ def build_linear_table(prj, defect, level):
     """Full CA + IRC record set for master_<defect>_<level> (before PCI / ratings)."""
     tbl = f"master_{defect}_{level}"
     p = level_input(prj, defect, level)
-    if p.empty:
-        print(f"  {tbl}: no D4 data")
+    if p.empty or not p['metric_value'].notna().any():
+        print(f"  {tbl}: no usable D4 {defect} measurements; empty table")
         return pd.DataFrame()
     p = p.reset_index(drop=True)
     seq = np.arange(1, len(p) + 1)

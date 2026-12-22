@@ -36,7 +36,7 @@ DEFAULTS = {
     "WFM_FINAL_STATUSES": "Survey Final Approved,Survey Interim Approved",
     # ... AND these wfm_report types must each have current_status REPORT_APPROVED (newest row per type; comma
     # separated; empty = the survey status alone decides)
-    "WFM_REQUIRED_REPORTS": "D1,D2,D3,D4",
+    "WFM_REQUIRED_REPORTS": "D2,D4",     # D1 optional (pavement type from D4 Flexible/Rigid)
     # newest vendor_submission_validation row of the survey: not_failed = a FAILED / ERRORED run holds the survey back
     # (PASSED or no validation run: it runs) | passed = runs only when PASSED | warn = only shown on the run line |
     # off = not read

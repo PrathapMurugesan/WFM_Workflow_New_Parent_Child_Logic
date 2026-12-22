@@ -227,7 +227,22 @@ def load_silver(root, name, columns=None, keep_upcs=(), scope=None):
         if missing:
             log.warning("%s: %s has no %s (left empty)", name, location, missing)
     out = normalise(pd.concat([df for _, df in frames], ignore_index=True))
-    return filter_upcs(out, keep_upcs)
+    return filter_upcs(drop_undated(out, name), keep_upcs)
+
+
+def drop_undated(df, name):
+    """A survey is identified by upc + phase + cycle + detected_on: rows without detected_on (survey date missing)
+    stop Gold with a clear error (Silver itself stops without a survey date, so this only catches old outputs)."""
+    if "detected_on" not in df.columns or df.empty:
+        return df
+    bad = df["detected_on"].isna() | (df["detected_on"].astype("string").str.strip().fillna("") == "")
+    if bad.any():
+        keys = [c for c in ("upc", "zone", "phase", "cycle") if c in df.columns]
+        surveys = df.loc[bad, keys].drop_duplicates().to_dict("records") if keys else []
+        raise ValueError(f"{name}: {int(bad.sum()):,} row(s) without detected_on (survey date missing in Silver) - "
+                         f"survey(s): {surveys}. Give the survey date (WFM schedule actual date or D2 Inputs "
+                         f"(Thresholds) Date of Survey) and re-run Silver.")
+    return df
 
 
 # Columns of an optional silver table that no survey of the run has (config.OPTIONAL_SILVER_TABLES)

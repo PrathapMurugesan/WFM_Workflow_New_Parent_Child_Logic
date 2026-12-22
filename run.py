@@ -1,6 +1,6 @@
 """NSV pipeline (new-format surveys): raw S3 → bronze → silver → DLM tables (DB) → gold → RIS KPI tables (DB).
 
-    python run.py                                   # manual: surveys.csv, asks before each database write
+    python run.py --surveys my_list.csv             # manual: a list (zone, phase, cycle, upc), asks before each DB write
     python run.py --scheduled                       # unattended (cron): stops on any warning or error
     python run.py --zone B --phase 1 --cycle 1 --upc N/02015/03002/GJ
     python run.py --from gold                       # start at a stage (also --to, --only)

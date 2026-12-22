@@ -24,6 +24,7 @@ import logging
 import time
 from datetime import datetime
 
+from ris_kpi import config
 from ris_kpi.common.io import exists
 from ris_kpi.common.silver import load_silver
 from ris_kpi.common.storage import latest_location, read_text
@@ -49,7 +50,7 @@ def ris_view_data_location():
 def silver_surveys():
     """Surveys in the silver defect tables (after KEEP_UPCS)."""
     surveys = set()
-    for table in RisView.STATUS_TABLES:
+    for table in [*RisView.STATUS_TABLES, config.SURVEY_CONTEXT_TABLE]:
         keys = load_silver(RisView.SILVER_INPUT_DIR, table, columns=SILVER_SURVEY, keep_upcs=RisView.KEEP_UPCS)
         surveys |= surveys_of(keys, SILVER_SURVEY)
     return surveys

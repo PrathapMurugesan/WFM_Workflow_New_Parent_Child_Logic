@@ -69,7 +69,12 @@ def _load_outputs(prj, tables):
         f = os.path.join(prj.out_dir, 'dlm_kpi', f"{t}.parquet")
         if os.path.exists(f):
             out[t] = pd.read_parquet(f)
-    out.update({k: v for k, v in (tables or {}).items() if v is not None and len(v)})
+    for k, v in (tables or {}).items():
+        if v is not None:
+            if len(v):
+                out[k] = v
+            else:
+                out.pop(k, None)
     return out
 
 
@@ -147,6 +152,8 @@ def _failing_lanes_checks(prj, tables, summary, mism):
         names = {norm_name(x): x for x in c}
         st = parse_chainage(d2[pick(c, 'chainage', 'start')])
         for defect, (grp, val_grp, prefix) in FAILING_LANES.items():
+            if defect == "cracking":
+                continue  # excluded from WFM defect KPIs
             flc = names.get(f'current cycle | {grp} | failing lanes')
             if not flc:
                 continue
@@ -199,6 +206,8 @@ def _value_and_breach_checks(prj, tables, summary, mism):
         c = list(d2.columns)
         st = parse_chainage(d2[pick(c, 'chainage', 'start')])
         for defect, (key, flag_kw, _) in VALUE_CHECKS.items():
+            if defect == "cracking":
+                continue
             ric = pick(c, 'current', key, 'reporting interval')
             for lane in lanes:
                 vc = next((x for x in c if norm_name(x).startswith('current') and key in norm_name(x)
@@ -288,7 +297,7 @@ def _value_and_breach_checks(prj, tables, summary, mism):
 
 def _pothole_check(prj, tables, summary, mism):
     d2p = prj.read_first('d2', 'pothole') if prj.find_files('d2', 'pothole') else pd.DataFrame()
-    if d2p.empty or 'master_pothole' not in tables:
+    if d2p.empty or 'master_pothole' not in tables or tables['master_pothole'].empty:
         return
     pot = tables['master_pothole']
     c = list(d2p.columns)
@@ -336,7 +345,9 @@ def _threshold_check(prj, summary, mism):
        (there are no default thresholds, so that defect's threshold_value / breach_flag / road_condition are NULL)."""
     from common.project import DEFECTS
     for std in ['ca', 'irc']:
-        for d in [x for x in DEFECTS if x != 'ravelling']:       # ravelling: no tables, no DQ check
+        if (prj.d2_ca if std == 'ca' else prj.d2_irc).empty:
+            continue
+        for d in ['roughness', 'rutting']:   # optional defect inputs are not KPI gates
             v = prj.thr[std][d]
             found = v is not None              # IRC: a D2 value or the IRC standard (D-3 SOP) both count
             note = (f"{prj.thr_op(std, d)} {v:g} from {prj.thr_src.get((std, d), 'D2')}" if found else
@@ -352,11 +363,19 @@ def _threshold_check(prj, summary, mism):
 def run_dq(prj, tables=None):
     tables = _load_outputs(prj, tables)
     summary, mism = [], []
+    from common.defects import linear_rows
+    absent = set()
+    for defect in ('roughness', 'rutting'):
+        measured = linear_rows(prj, defect)
+        if measured.empty or not measured['metric_value'].notna().any():
+            absent.add(defect)
+            summary.append({**_row('defect_data', '-', defect, '-', '-', 0, 0, 0),
+                            'status': 'NOT RUN', 'note': 'No usable D4 measurements; empty Silver output (not measured)'})
     _threshold_check(prj, summary, mism)
     for std, d2 in [('CA', prj.d2_ca), ('IRC', prj.d2_irc)]:      # a missing D2 sheet is shown, never replaced
         if d2.empty:
-            summary.append({**_row('d2_sheet', std, '-', '-', '-', 0, 0, 0), 'status': 'FAIL',
-                            'note': f"GATE: D2 'Comparison as per {std}' not found → {std} rows are not compared with "
+            summary.append({**_row('d2_sheet', std, '-', '-', '-', 0, 0, 0), 'status': 'NOT RUN',
+                            'note': f"Optional/non-applicable D2 'Comparison as per {std}' not found → {std} rows are not compared with "
                                     f"D2; the {'IRC' if std == 'CA' else 'CA'} sheet is NOT used in its place"})
     # gate: interval of the as per CA tables must come from the D2 CA sheet (never IRC)
     from common.hierarchy import ca_interval
@@ -364,11 +383,18 @@ def run_dq(prj, tables=None):
         iv, how = ca_interval(prj, d)
         ok = how.startswith('D2 Comparison as per CA')
         summary.append({**_row('as_per_ca_interval', 'CA', d, '-', f"{iv} m" if iv else '-', 1, int(ok), 0),
-                        'status': 'PASS' if ok else 'FAIL',
+                        'status': 'PASS' if ok else ('NOT RUN' if prj.d2_ca.empty else 'FAIL'),
                         'note': ('' if ok else 'GATE: ') + f"{iv} m from {how}" if iv else f"GATE: {how}"})
     _value_and_breach_checks(prj, tables, summary, mism)
     _failing_lanes_checks(prj, tables, summary, mism)
-    _pothole_check(prj, tables, summary, mism)
+    # Entirely absent measurements are not compared to D2. Preserve a clear audit
+    # status, including any D2-reported values, rather than declaring a PASS.
+    for row in summary:
+        if row.get('defect') in absent:
+            row['status'] = 'NOT RUN'
+            row['note'] = 'No usable D4 measurements; ' + str(row.get('note') or '')
+    # Pothole data is optional and excluded from WFM defect KPIs.
+    # Do not fail the pipeline on unavailable/non-authoritative pothole data.
     res = pd.DataFrame(summary)
     if res.empty:
         print("\nDQ: no D2 data to compare against")

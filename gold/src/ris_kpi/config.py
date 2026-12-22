@@ -126,12 +126,12 @@ ROUGHNESS_TABLES = {"parent": "master_roughness_parent", "ca": "master_roughness
                     "child_10m": "master_roughness_child_10m"}
 RUTTING_TABLES = {"parent": "master_rutting_parent", "ca": "master_rutting_as_per_ca",
                   "child_10m": "master_rutting_child_10m"}
-CRACKING_TABLES = {"ca": "master_cracking_as_per_ca", "child_10m": "master_cracking_10m"}
-POTHOLE_TABLE = "master_pothole"
 RAVELLING_TABLE = "master_ravelling"
+POTHOLE_TABLE = "master_pothole"          # counted in ris_view (breach_flag == 1); not in intermediate_10m_data
 # Silver tables a run may lack completely: new-format surveys (deliverables D1-D4) have no ravelling, so with only
 # such surveys in the run there is no master_ravelling file at all. Read as an empty table (logged), not an error.
-OPTIONAL_SILVER_TABLES = [RAVELLING_TABLE]
+SURVEY_CONTEXT_TABLE = "wfm_survey_context"
+OPTIONAL_SILVER_TABLES = [RAVELLING_TABLE, SURVEY_CONTEXT_TABLE]   # master_pothole: Silver always writes it
 # Rows used for the CA values ('As per CA'); 10m rows with this threshold_name only are dropped ('As per IRC')
 CA_THRESHOLD_NAME = "As per CA"
 IRC_ONLY_THRESHOLD = "As per IRC"
@@ -165,7 +165,6 @@ class RisView:
         RUTTING_TABLES["parent"]: "rutting_parent",
         RAVELLING_TABLE: "ravelling_parent",
         POTHOLE_TABLE: "pothole_child_ca",
-        CRACKING_TABLES["ca"]: "cracking_child_ca",
     }
     # Silver column matched to udm_defect_reference.defect_id, per status table (within the table's
     # defect_collection and UPC; ris_view/status.py): roughness / rutting parent -> defect_id,
@@ -175,7 +174,6 @@ class RisView:
         RUTTING_TABLES["parent"]: "defect_id",
         RAVELLING_TABLE: "id",
         POTHOLE_TABLE: "id",
-        CRACKING_TABLES["ca"]: "id",
     }
 
     # --- ris_view_data ---

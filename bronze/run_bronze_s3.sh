@@ -44,12 +44,12 @@ done
 
 [[ -n "$ZONE" && -n "$PHASE" && -n "$CYCLE" && -n "$UPC" ]] || {
   echo "ERROR: --zone --phase --cycle --upc are required"
-  exit 2
+  exit 1
 }
 
 [[ "$RAW_S3_ROOT" == s3://* && "$RAW_S3_ROOT" != *CHANGE-ME* ]] || {
   echo "ERROR: RAW_S3_ROOT / --raw-root must be the s3:// root of the raw download"
-  exit 2
+  exit 1
 }
 
 [[ -x "$PYTHON" ]] || PYTHON="$(command -v python3)"
@@ -85,7 +85,7 @@ RC=$?
 
 echo -e "\nBronze folders now in S3:"
 
-for d in d1 d2 d3 d4; do
+for d in d1 d2 d4; do
   if aws s3 ls "${S3_OUT}${d}/" --region "$REGION" >/dev/null 2>&1; then
     echo "  ${d}: ok"
   else

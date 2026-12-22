@@ -20,12 +20,14 @@ from datetime import datetime
 
 from ris_kpi import config
 from ris_kpi.common.db_tables import load_db_tables
+from ris_kpi.common.silver import load_silver
 from ris_kpi.common.storage import as_text, load_latest, save_run
 from ris_kpi.config import RisView as cfg
 from ris_kpi.ris_view.db_ids import (add_db_ids, drop_rows_without_ids, finalize, id_db_tables,
                                      refresh_defect_type_ids)
 from ris_kpi.ris_view.incremental import (INSERT, RIS_VIEW_KEY, RIS_VIEW_UPDATE, SILVER_SURVEY, UPDATE,
-                                          insert_surveys, keep_surveys, update_rows)
+                                          insert_surveys, keep_surveys, update_rows, replace_calculated_surveys, TABLE_SURVEY)
+from ris_kpi.ris_view.incremental import preserve_view_timestamps
 from ris_kpi.ris_view.loaders import load_intermediate, load_status_table
 from ris_kpi.ris_view.project_master import filter_project_upcs, load_project_master
 from ris_kpi.ris_view.view_table import build_view
@@ -36,9 +38,8 @@ log = logging.getLogger("ris_view")
 COUNT_TABLES = {
     "Roughness": config.ROUGHNESS_TABLES["parent"],
     "Rutting": config.RUTTING_TABLES["parent"],
-    "Cracking": config.CRACKING_TABLES["ca"],
-    "Pothole": config.POTHOLE_TABLE,
     "Ravelling": config.RAVELLING_TABLE,
+    "Pothole": config.POTHOLE_TABLE,          # breach_flag == 1 (area >= 0.1 sq m AND max depth >= 100 mm)
 }
 
 
@@ -62,7 +63,11 @@ def run(mode=UPDATE, surveys=None, run_time=None):
                                        cfg.FILTER_BY_PROJECT_MASTER)["intermediate_10m_data"]
 
     # --- 3. Counts (silver status) + affected lengths (intermediate_10m_data) per defect / pavement / status ---
-    rows = build_view(tables, intermediate, project)
+    from ris_kpi.ris_view.loaders import SURVEY
+    context = keep_surveys(load_silver(cfg.SILVER_INPUT_DIR, config.SURVEY_CONTEXT_TABLE,
+                                      columns=SURVEY, keep_upcs=cfg.KEEP_UPCS), surveys, SILVER_SURVEY)
+    context = filter_project_upcs({"context": context}, project, cfg.FILTER_BY_PROJECT_MASTER)["context"]
+    rows = build_view(tables, intermediate, project, context)
 
     # --- 4. DB ids ---
     rows = drop_rows_without_ids(add_db_ids(rows, db_tables, cfg.SURVEY_ID_FALLBACK), drop=cfg.DROP_ROWS_WITHOUT_IDS)
@@ -72,11 +77,11 @@ def run(mode=UPDATE, surveys=None, run_time=None):
     # --- 5. Into the newest saved ris_view_data -> run date + latest ---
     stamp = fresh["updated_at"].iloc[0] if len(fresh) else str(run_time)  # as written in the CSV
     base, _ = load_latest(cfg.KPI_OUTPUT_ROOT, cfg.RIS_VIEW_DATA_NAME)
-    if mode == INSERT:
-        out = insert_surveys(base, fresh, ["upc", "phase", "cycle", "defect_detected_on"], cfg.RIS_VIEW_DATA_NAME)
-    else:
-        out = fresh if base is None else update_rows(base, fresh, RIS_VIEW_KEY, RIS_VIEW_UPDATE,
-                                                     cfg.RIS_VIEW_DATA_NAME, touch=("updated_at", stamp))
+    # Reconcile scoped surveys, removing legacy excluded rows and refreshing Total.
+    # Preserve created_at for unchanged keys and old updated_at where KPI values are unchanged.
+    if base is not None:
+        fresh = preserve_view_timestamps(base, fresh, RIS_VIEW_KEY, RIS_VIEW_UPDATE)
+    out = replace_calculated_surveys(base, fresh, TABLE_SURVEY, cfg.RIS_VIEW_DATA_NAME)
     out = refresh_defect_type_ids(out, db_tables, touch=("updated_at", stamp))   # ids of every saved row
     save_run(out, cfg.KPI_OUTPUT_ROOT, cfg.RIS_VIEW_DATA_NAME, run_date)
     return out

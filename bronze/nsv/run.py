@@ -64,7 +64,7 @@ class Run:
                 "NULL_LIMIT": settings.NULL_LIMIT,
             },
             "workbooks": {},        # filled by pipeline.find_workbooks / extract_workbook
-            "csv_files": {},        # filled by pipeline.extract_csv_folder (D3)
+            "csv_files": {},        # not used (D3 csv extraction removed); kept for the report format
             "unexpected_files": [],
             "summary": {},
         }
@@ -128,7 +128,15 @@ class Run:
                                if f.get("status") == "missing" and f.get("required"))
         problems = (summary["sheets_rejected"] + summary["sheets_missing"] + summary["workbooks_missing"]
                     + summary["sheets_read_error"] + summary["csv_read_error"] + required_missing)
-        self.manifest["status"] = status or ("completed_with_problems" if problems else "completed")
+        from nsv.required import required_errors
+        errors = required_errors(self.manifest) if not settings.EXTRACT_ALL else []
+        self.manifest["required_errors"] = errors
+        for error in errors:
+            logger.error(error)
+        # Keep warnings in the report, but do not stop WFM for missing optional inputs.
+        self.manifest["status"] = ("rejected_required_input" if errors else
+                                   status or ("completed" if self.deliverable in ("d1", "d2", "d4")
+                                              else ("completed_with_problems" if problems else "completed")))
         self.manifest["finished_at"] = datetime.now().isoformat(timespec="seconds")
 
         log = get_logger("nsv")

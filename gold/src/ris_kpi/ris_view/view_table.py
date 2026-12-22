@@ -1,19 +1,12 @@
-"""ris_view_data: per survey, one row per defect type (+ 'Total') / pavement group / status (open / close).
-
-total_defects_ca (count of breach_flag == 1 rows, distinct id, per status = final_status of the row):
-    Roughness  master_roughness_parent        Rutting    master_rutting_parent
-    Cracking   master_cracking_as_per_ca      Pothole    master_pothole        Ravelling  master_ravelling
-    Total      sum over the defect types (same status)
-affected_length_ca_m (sum of length_m of the intermediate_10m_data rows, per status):
-    Roughness  roughness_final_flag == 1, status roughness_status
-    Rutting    rutting_final_flag == 1,   status rutting_status
-    Cracking   cracking_final_flag == 1,  status cracking_status
-    Pothole / Ravelling  0 (not in intermediate_10m_data)
-    Total      final_flag == 1,           status total_status
-affected_length_ca_km = affected_length_ca_m / 1000
-
-Pavement group: Cracking / Pothole split into 'Cement Concrete' and 'Asphalt' (any other pavement_type, e.g. Hybrid or
-empty -> 'Asphalt'); other defect types and Total: empty. Every grain gets an open and a close row (0 when missing).
+"""RIS rows per survey: Roughness, Rutting, Pothole, Ravelling and Total, open / close.
+total_defects_ca = distinct breach_flag == 1 rows per status (final_status):
+    Roughness master_roughness_parent, Rutting master_rutting_parent, Pothole master_pothole
+    (breach_flag = is_defect: area >= 0.1 sq m AND max depth >= 100 mm), Ravelling master_ravelling;
+    Total = sum over the defect types.
+affected_length_ca_m: Roughness / Rutting from intermediate_10m_data (Total = unique flagged 10m segments);
+    Pothole / Ravelling 0 (not in intermediate_10m_data).
+Pothole rows are split by pavement group: 'Cement Concrete' / 'Asphalt' (anything else -> 'Asphalt').
+Cracking never contributes to these KPIs.
 """
 import logging
 
@@ -26,8 +19,9 @@ log = logging.getLogger(__name__)
 PAVEMENT = "pavement_type"
 STATUSES = ["Open", "Closed"]
 STATUS_LABELS = {"Open": "open", "Closed": "close"}
-DEFECT_ORDER = ["Roughness", "Rutting", "Cracking", "Pothole", "Ravelling", "Total"]
-POINT_DEFECTS = {"Cracking", "Pothole"}
+DEFECT_ORDER = ["Roughness", "Rutting", "Pothole", "Ravelling", "Total"]
+POINT_DEFECTS = {"Pothole"}                    # split by pavement group
+EXCLUDED_DEFECTS = {"Cracking"}                # never counted
 CONCRETE_NAMES = {"cement concrete", "cememt concrete"}
 KNOWN_PAVEMENTS = CONCRETE_NAMES | {"asphalt", "hybrid"}
 CONCRETE, ASPHALT = "Cement Concrete", "Asphalt"
@@ -40,7 +34,7 @@ FINAL_COLUMNS = [
 
 
 def pavement_group(defect_type, pavement):
-    """'Cement Concrete' / 'Asphalt' for Cracking / Pothole, '' for the other defect types."""
+    """'Cement Concrete' / 'Asphalt' for Pothole, '' for the other defect types."""
     text = pavement.astype("string").str.strip().str.lower()
     unknown = sorted(set(pavement[~text.isin(KNOWN_PAVEMENTS).fillna(False).astype(bool)].dropna().astype(str)))
     if unknown and defect_type in POINT_DEFECTS:
@@ -55,6 +49,8 @@ def defect_counts(count_tables):
     """{defect_type: silver table with status} -> grains (every row, breached or not) and breached counts."""
     grains, counts = [], []
     for defect, df in count_tables.items():
+        if defect in EXCLUDED_DEFECTS:
+            continue
         rows = df[SURVEY].assign(defect_type=defect, **{PAVEMENT: pavement_group(defect, df[PAVEMENT])},
                                  status=df["final_status"].fillna("Open"), _id=df["id"])
         grains.append(rows[GRAIN].drop_duplicates())
@@ -69,7 +65,7 @@ def defect_counts(count_tables):
 def defect_lengths(intermediate_10m):
     """Roughness / rutting / cracking affected lengths per grain + status from intermediate_10m_data."""
     parts = []
-    for defect in ("Roughness", "Rutting", "Cracking"):
+    for defect in ("Roughness", "Rutting"):
         d = defect.lower()
         rows = intermediate_10m[intermediate_10m[f"{d}_final_flag"] == 1]
         part = rows[SURVEY].assign(defect_type=defect, **{PAVEMENT: pavement_group(defect, rows[PAVEMENT])},
@@ -80,7 +76,13 @@ def defect_lengths(intermediate_10m):
 
 
 def total_lengths(intermediate_10m):
-    rows = intermediate_10m[intermediate_10m["final_flag"] == 1]
+    # Recompute even if a legacy intermediate is passed in (never trust its old combined flag).
+    rough = num(intermediate_10m["roughness_final_flag"]).fillna(0).eq(1)
+    rut = num(intermediate_10m["rutting_final_flag"]).fillna(0).eq(1)
+    closed = (~rough | intermediate_10m["roughness_status"].eq("Closed").fillna(False)) & (
+        ~rut | intermediate_10m["rutting_status"].eq("Closed").fillna(False))
+    rows = intermediate_10m.loc[rough | rut].copy()
+    rows["total_status"] = closed.loc[rows.index].map({True: "Closed", False: "Open"})
     return (rows.groupby(SURVEY + ["total_status"], dropna=False)["length_m"].sum()
             .rename("affected_length_ca_m").reset_index().rename(columns={"total_status": "status"}))
 
@@ -89,12 +91,20 @@ def _with_statuses(grains):
     return grains.drop_duplicates().merge(pd.DataFrame({"status": STATUSES}), how="cross")
 
 
-def build_view(count_tables, intermediate_10m, upc_lengths):
+def build_view(count_tables, intermediate_10m, upc_lengths, survey_context=None):
     """Every grain x open / close with total_defects_ca / affected_length_ca_m / _km and the UPC lengths; also the
     survey columns (source_system, zone) used by the DB id joins."""
     grains, counts = defect_counts(count_tables)
     lengths = defect_lengths(intermediate_10m)
     grains = pd.concat([grains, lengths[GRAIN]], ignore_index=True)
+    survey_frames = [grains[SURVEY], intermediate_10m[SURVEY]]
+    if survey_context is not None:
+        survey_frames.append(survey_context[SURVEY])
+    all_surveys = pd.concat(survey_frames, ignore_index=True).drop_duplicates()
+    # Empty measurement tables have no rows from which to derive the defect grain.
+    # Add zero-count grains for Roughness / Rutting (Pothole rows come from master_pothole, per pavement group).
+    retained = all_surveys.merge(pd.DataFrame({"defect_type": ["Roughness", "Rutting"], PAVEMENT: ["", ""]}), how="cross")
+    grains = pd.concat([grains, retained[GRAIN]], ignore_index=True).drop_duplicates()
 
     # defect rows: every grain x open / close, counts and lengths (0 when missing)
     rows = (_with_statuses(grains)

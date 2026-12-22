@@ -26,7 +26,7 @@ import sys
 from datetime import datetime
 
 import settings
-from deliverables import d1, d2, d3, d4
+from deliverables import d1, d2, d4
 import pandas as pd
 
 from nsv.intervals import update_master
@@ -35,8 +35,12 @@ from nsv.report import COLUMNS, PROBLEMS, report_rows
 from nsv.survey import discover_surveys
 from nsv.writer import csv_bytes, json_bytes
 
-DELIVERABLE_MODULES = {"d1": d1, "d2": d2, "d3": d3, "d4": d4}
-OK_STATUSES = {"completed", "not_delivered"}
+DELIVERABLE_MODULES = {"d1": d1, "d2": d2, "d4": d4}       # D3 (GIS) is not extracted
+OK_STATUSES = {"completed", "not_delivered", "optional_failed"}
+REQUIRED_DELIVERABLES = ("d2", "d4")        # no d2 / d4 folder = rejected (Silver never runs)
+# d1: extracted when the folder is there, skipped when not; a d1 that cannot be extracted is logged
+# ('optional_failed') and never stops the run. D3 is not part of the pipeline.
+OPTIONAL_DELIVERABLES = ("d1",)
 
 logger = get_logger("nsv")
 
@@ -44,7 +48,7 @@ logger = get_logger("nsv")
 def parse_args(args):
     parser = argparse.ArgumentParser(description="NSV extraction: raw -> bronze",
                                      formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
-    parser.add_argument("deliverables", nargs="*", help="d1 d2 d3 d4 (default: all)")
+    parser.add_argument("deliverables", nargs="*", help="d1 d2 d4 (default: all)")
     parser.add_argument("--zone", nargs="+", help=f"one or more of {settings.ZONES}")
     parser.add_argument("--phase", nargs="+", help=f"one or more of {settings.PHASES}")
     parser.add_argument("--cycle", nargs="+", help=f"one or more of {settings.CYCLES}")
@@ -59,7 +63,7 @@ def parse_args(args):
 
 def main(args):
     options = parse_args(args)
-    wanted = options.deliverables or list(DELIVERABLE_MODULES)
+    wanted = options.deliverables or ["d1", "d2", "d4"]
 
     # ---- 1. which surveys? ----
     surveys = discover_surveys(zones=options.zone, phases=options.phase, cycles=options.cycle, upcs=options.upc)
@@ -84,17 +88,23 @@ def main(args):
             row = {**survey.as_dict(), "deliverable": name}
             if name not in present:
                 logger.info(f"[{survey.label}] {name}: no '{name}' folder - not delivered")
-                results.append({**row, "status": "not_delivered"})
+                results.append({**row, "status": "rejected_required_input" if name in REQUIRED_DELIVERABLES else "not_delivered"})
                 report += report_rows(survey, name, "not_delivered")
                 continue
             try:
                 manifest = DELIVERABLE_MODULES[name].run(survey)
-                results.append({**row, "status": manifest["status"], "run_id": manifest["run_id"],
+                status = manifest["status"]
+                if name in OPTIONAL_DELIVERABLES and status not in OK_STATUSES:
+                    logger.warning(f"[{survey.label}] {name}: {status} - optional deliverable, the run goes on")
+                    status = "optional_failed"
+                results.append({**row, "status": status, "run_id": manifest["run_id"],
                                 "output": manifest["output"], "summary": manifest["summary"]})
                 report += report_rows(survey, name, manifest["status"], manifest)
             except Exception as e:
-                logger.exception(f"[{survey.label}] {name}: crashed - continuing with the next one")
-                results.append({**row, "status": "crashed", "error": str(e)})
+                optional = name in OPTIONAL_DELIVERABLES
+                logger.exception(f"[{survey.label}] {name}: crashed - continuing with the next one"
+                                 + (" (optional deliverable, the run goes on)" if optional else ""))
+                results.append({**row, "status": "optional_failed" if optional else "crashed", "error": str(e)})
                 report += report_rows(survey, name, "crashed", error=str(e))
 
     # ---- 3. batch summary ----
@@ -143,6 +153,8 @@ def main(args):
             update_master([(s.zone, s.phase, s.cycle, s.upc_folder) for s in surveys])
         except Exception:
             logger.exception("master table of reporting intervals could not be updated")
+    if any(r["status"].startswith("rejected") or r["status"] == "crashed" for r in results):
+        return 1  # fatal, never a pipeline warning
     return 0 if all(r["status"] in OK_STATUSES for r in results) else 2
 
 

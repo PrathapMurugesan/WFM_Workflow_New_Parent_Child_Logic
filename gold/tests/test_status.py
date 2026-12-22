@@ -24,10 +24,10 @@ def test_add_status_joins_without_changing_rows():
 
 
 def test_match_column_per_table():
-    """roughness / rutting parent: silver defect_id; cracking / pothole / ravelling: silver id."""
+    """roughness / rutting parent: silver defect_id; ravelling / pothole: silver id (cracking: no status table)."""
     from ris_kpi.config import RisView
     assert RisView.STATUS_KEY == {"master_roughness_parent": "defect_id", "master_rutting_parent": "defect_id",
-                                  "master_ravelling": "id", "master_pothole": "id", "master_cracking_as_per_ca": "id"}
+                                  "master_ravelling": "id", "master_pothole": "id"}
     assert set(RisView.STATUS_KEY) == set(RisView.STATUS_TABLES)
 
 

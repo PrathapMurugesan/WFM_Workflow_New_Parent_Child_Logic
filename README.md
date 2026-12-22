@@ -64,7 +64,7 @@ Everything comes from the survey's own deliverables — no NSV Activity Tracker:
 
 ```bash
 source .venv/bin/activate
-python run.py                                         # surveys.csv, manual
+python run.py                                         # manual: reads surveys.csv (create it first)
 python run.py --scheduled                             # unattended (cron, deploy/cron.example)
 python run.py --zone B --phase 1 --cycle 1 --upc N/02015/03002/GJ
 python run.py --from push_silver                      # start at a stage; also --to, --only
@@ -72,7 +72,8 @@ python run.py --no-write                              # everything except the da
 python run.py --db dhms_uat                           # database of both pushes (else DB_NAME)
 ```
 
-`surveys.csv`: `zone, phase, cycle, upc` (UPC with `/`, `_` or `-`).
+`surveys.csv` (not shipped; create it only for manual list runs, the WFM trigger does not use it):
+`zone, phase, cycle, upc` (UPC with `/`, `_` or `-`).
 Exit code: 0 every step OK · 1 stopped · 2 settings problem (listed before anything runs).
 Logs: `logs/run_<time>/pipeline.log` (all output) and `summary.csv`; copied to `LOG_S3_URI` when set.
 
@@ -85,7 +86,7 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 sudo apt install -y tesseract-ocr          # bronze OCR for images without GPS (optional, warned when missing)
 cp .env.example .env && nano .env          # DB_PASSWORD (or DB_SECRET_NAME), DB_NAME, S3 locations, STAGES
-nano surveys.csv
+nano surveys.csv                           # only for manual list runs
 python run.py --no-write                   # first run: everything except the database writes
 ```
 

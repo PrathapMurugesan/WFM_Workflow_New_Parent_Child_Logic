@@ -1,10 +1,12 @@
 """
 master_pothole
   Source: ONLY the D4 NHAI One pothole sheet → one row per pothole (chainage = FROM_CH_KM × 1000 + FROM_CH_M).
-  No defect-report fallback. threshold_value NULL (no pothole threshold in D2; breach comes from severity).
+  No defect-report fallback. threshold_value NULL (no pothole threshold in D2).
   rating_ca / rating_irc: D4 defect report 'Visual Condition - Pothole (CA)' / '(IRC)', same lane + 10 m segment.
   No CA/IRC twin. parent_* = its 1 km block (DLM notebook).
-  breach_flag = 0 when SEVERITY is in config.POTHOLE_NO_BREACH_SEVERITY (Low, Delamination), else 1.
+  max_depth_mm / avg_depth_mm = NHAI One 'Max Depth (in mm)' / 'Average Depth (in mm)'.
+  breach_flag = is_defect = 1 when area_sqm >= 0.1 AND max_depth_mm >= 100 (config.POTHOLE_MIN_AREA_SQM /
+  POTHOLE_MIN_DEPTH_MM), else 0; the condition is written in 'measures' too.
   road_condition = Bad / Good from breach_flag only (set in finalize).
   affected_length(_ca/_irc) and total_length = the pothole area as read (not tied to breach_flag).
 Run alone:  python tables/master_pothole.py [--no-excel]
@@ -18,7 +20,6 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import numpy as np
 import pandas as pd
 
-from common.project import read_dates
 
 import config
 from common.utils import standardize_nh, join_image_names
@@ -28,6 +29,15 @@ from common.output import run_table, standalone
 
 TABLE = 'master_pothole'
 LEVEL = 'child_10m'
+POTHOLE_CONDITION = f"area_sqm >= {config.POTHOLE_MIN_AREA_SQM:g} and max_depth_mm >= {config.POTHOLE_MIN_DEPTH_MM:g}"
+
+
+def pothole_is_defect(area, max_depth):
+    """1 / 0 per pothole: area (sq m) >= POTHOLE_MIN_AREA_SQM AND max depth (mm) >= POTHOLE_MIN_DEPTH_MM.
+       A blank area or depth -> 0. Used for both breach_flag and is_defect."""
+    a = pd.to_numeric(pd.Series(area), errors='coerce')
+    d = pd.to_numeric(pd.Series(max_depth), errors='coerce')
+    return ((a >= config.POTHOLE_MIN_AREA_SQM) & (d >= config.POTHOLE_MIN_DEPTH_MM)).fillna(False).astype(int).values
 
 
 def build(prj):
@@ -43,10 +53,10 @@ def build(prj):
     raw_start = prj.tracker_ctx['survey_start_date']
     fallback_ts = pd.Timestamp(raw_start) if raw_start else None
     a0 = area.fillna(0.0)
-    # breach: from SEVERITY only — 0 for the 'no breach' severities (Low, Delamination …), else 1
-    words = [w.lower() for w in config.POTHOLE_NO_BREACH_SEVERITY]
-    sev_t = pd.Series(p['severity'], dtype=object).fillna('').astype(str).str.strip().str.lower()
-    bf = np.where(sev_t.apply(lambda v: any(v.startswith(w) for w in words)).values, 0, 1)
+    md, ad = p['max_depth'], p['avg_depth']
+    # breach_flag = is_defect: area >= 0.1 sq m AND max depth >= 100 mm (a blank value never breaches)
+    condition = POTHOLE_CONDITION
+    bf = pothole_is_defect(area, md)
 
     o = pd.DataFrame({'id': [f"{prj.id_prefix}_{TABLE}_{q:06d}" for q in seq]})
     o['defect_id'] = [f"D/{prj.survey_date_str}/N/{prj.upc}/{int(s)}/Pothole/{q:04d}" for s, q in zip(start, seq)]
@@ -61,11 +71,14 @@ def build(prj):
     o['severity'] = p['severity'].values
     o['lane'] = lane.values
     o['breach_flag'] = bf
+    o['is_defect'] = bf
     o['metric_name'] = 'area_sq_m'
     o['metric_value'] = area.values
     o['area_sqm'] = area.values
+    o['max_depth_mm'] = md.values
+    o['avg_depth_mm'] = ad.values
     o['threshold_name'] = prj.threshold_name_for('pothole')
-    o['threshold_value'] = None              # no pothole threshold in D2 (breach_flag comes from severity)
+    o['threshold_value'] = None              # no pothole threshold in D2 (breach: area + depth, see measures)
     o['total_children'] = 1
     o['segment_count'] = 1
     o['length_m'] = np.maximum(end - start, 0).values
@@ -91,24 +104,26 @@ def build(prj):
                 lst.append(im)
     o['image_name'] = [join_image_names(joined.get(k)) for k in key]
     o['image_urls'] = [list(joined[k]) if k in joined else None for k in key]
-    md = p['max_depth']
-    o['nsv'] = [json.dumps({"area_sqm": a, "max_depth_mm": m})
-                for a, m in zip(area.where(area.notna(), None), md.where(md.notna(), None))]
+    o['nsv'] = [json.dumps({"area_sqm": a, "max_depth_mm": m, "avg_depth_mm": v})
+                for a, m, v in zip(area.where(area.notna(), None), md.where(md.notna(), None),
+                                   ad.where(ad.notna(), None))]
     o['side'] = p['side'].values
     o['direction'] = ctx['direction'].values
     o['reporting_interval_m'] = prj.reporting_interval('pothole')
     o['rating_ca'] = None                    # filled in finalize from D4 'Visual Condition - Pothole (CA)'
     o['rating_irc'] = None                   # filled in finalize from D4 'Visual Condition - Pothole (IRC)'
-    o['measures'] = [json.dumps({"area_sqm": a}) for a in area.where(area.notna(), None)]
+    o['measures'] = [json.dumps({"area_sqm": a, "max_depth_mm": m, "avg_depth_mm": v, "condition": condition,
+                                 "is_defect": int(b)})
+                     for a, m, v, b in zip(area.where(area.notna(), None), md.where(md.notna(), None),
+                                           ad.where(ad.notna(), None), bf)]
     for k in ['affected_length', 'total_length', 'affected_length_ca', 'affected_length_irc']:
         o[k] = a0.values                                   # pothole area as read, whatever breach_flag is
     common_cols(o, prj, TABLE, 'pothole', LEVEL, ctx)
     # the survey's dates, the same on every table of the survey (gold groups a survey by upc + phase + cycle +
-    # detected_on); the pothole's own date only when the data has no survey date at all
-    own = read_dates(p['datetime']).dt.date
+    # detected_on). Never the pothole's own Datetime (D4 is not a survey date source).
     trk = prj.tracker_ctx
-    o['survey_start_date'] = trk['survey_start_date'] if trk['survey_start_date'] else own.values
-    o['survey_end_date'] = trk['survey_end_date'] if trk['survey_end_date'] else own.values
+    o['survey_start_date'] = trk['survey_start_date']
+    o['survey_end_date'] = trk['survey_end_date']
     o['detected_on'] = o['survey_end_date']
     return o
 

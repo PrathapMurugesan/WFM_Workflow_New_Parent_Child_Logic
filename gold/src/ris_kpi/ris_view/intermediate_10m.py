@@ -1,23 +1,7 @@
-"""intermediate_10m_data: one row per survey + lane + 10m segment with the roughness / rutting / cracking flags
-(logic of ris_new_logic/ris_kpi_8009.py, per survey) and the status of each defect (final_status of the silver
-status tables).
-
-Roughness / rutting (same steps):
-  1. as_per_ca rows + breach flag of their parent (parent_id)               -> breach_flag_as_per_parent
-  2. 10m rows (no 'As per IRC' rows) + the as_per_ca row they lie in: merge_asof on end_chainage
-     (10m end <= CA end, nearest), by survey + parent_id + lane             -> ca_id, breach_flag_as_per_ca,
-                                                                               breach_flag_as_per_parent
-     status = final_status of the parent row (silver status table)
-Cracking (no parent table):
-  2. 10m rows + the as_per_ca row they lie in (merge_asof as above, by survey + lane) -> ca_id, breach_flag_as_per_ca
-     status = final_status of the as_per_ca row
-
-Flags per 10m row:
-  roughness_final_flag = breach_flag_as_per_parent == 1 AND breach_flag_as_per_ca == 1   (same for rutting)
-  cracking_final_flag  = breach_flag_as_per_ca == 1
-  final_flag           = any of the three
-  total_status         = 'Closed' when every flagged defect of the row is Closed, else 'Open' (only on flagged rows)
-  length_m             = end_chainage - start_chainage
+"""RIS 10m segment union for roughness and rutting only.
+Final flag = any retained defect with parent AND CA breaches.
+Total status = Closed only when every retained breached defect is Closed.
+Cracking and Pothole are not part of intermediate_10m_data (Pothole is counted in ris_view only).
 """
 import logging
 
@@ -28,7 +12,7 @@ from ris_kpi.ris_view.loaders import SURVEY, num
 log = logging.getLogger(__name__)
 
 KEYS = SURVEY + ["lane", "start_chainage", "end_chainage"]
-DEFECTS = ["roughness", "rutting", "cracking"]
+DEFECTS = ["roughness", "rutting"]
 
 
 def ca_only(child, irc_only_threshold, name):
@@ -62,6 +46,13 @@ def assign_ca_rows(child, lookup, by, name):
 
 def line_defect_10m(parent, ca, child, name):
     """Roughness / rutting 10m rows with ca_id, both breach flags and the parent status."""
+    if child.empty:
+        empty = child.copy()
+        for col in ("start_chainage", "end_chainage"):
+            empty[col] = num(empty[col])
+        for col in ("ca_id", "breach_flag_as_per_ca", "breach_flag_as_per_parent", "status"):
+            empty[col] = pd.Series(index=empty.index, dtype="object")
+        return empty
     parent_cols = parent[SURVEY + ["parent_id", "breach_flag", "final_status"]].rename(
         columns={"breach_flag": "breach_flag_as_per_parent", "final_status": "status"})
     if parent_cols.duplicated(SURVEY + ["parent_id"]).any():
@@ -75,14 +66,6 @@ def line_defect_10m(parent, ca, child, name):
     return assign_ca_rows(child, lookup, SURVEY + ["parent_id", "lane"], name)
 
 
-def cracking_10m(ca, child):
-    """Cracking 10m rows with ca_id, CA breach flag and the as_per_ca row status."""
-    lookup = ca[SURVEY + ["lane", "end_chainage", "id", "breach_flag", "final_status"]].rename(
-        columns={"end_chainage": "ca_end_chainage", "id": "ca_id", "breach_flag": "breach_flag_as_per_ca",
-                 "final_status": "status"})
-    return assign_ca_rows(child, lookup, SURVEY + ["lane"], "cracking")
-
-
 def _prep(df, prefix, cols):
     out = df[KEYS + ["pavement_type"] + cols].rename(columns={
         "pavement_type": f"{prefix}_pavement_type",
@@ -93,22 +76,23 @@ def _prep(df, prefix, cols):
         "breach_flag_as_per_parent": f"{prefix}_breach_flag_as_per_parent",
         "status": f"{prefix}_status",
     })
+    # Same plain key dtypes on both sides: an empty pyarrow-backed column (no roughness / rutting data in the
+    # survey) cannot be factorised by pandas in the outer merge ("cannot construct ChunkedArray from empty vector").
+    for col in SURVEY + ["lane", f"{prefix}_pavement_type"]:
+        out[col] = out[col].astype(object)
+    for col in ("start_chainage", "end_chainage"):
+        out[col] = num(out[col]).astype("float64")
     dups = out.duplicated(KEYS)
     if dups.any():
         log.warning("%s: %s duplicate lane + chainage rows — first one kept", prefix, int(dups.sum()))
     return out.drop_duplicates(KEYS)
 
 
-def build_intermediate_10m(rough, rut, crack):
-    """rough / rut / crack: 10m rows from line_defect_10m / cracking_10m."""
+def build_intermediate_10m(rough, rut):
+    """Roughness + rutting only (Cracking / Pothole are not part of intermediate_10m_data)."""
     line_cols = ["parent_id", "ca_id", "breach_flag", "breach_flag_as_per_ca", "breach_flag_as_per_parent", "status"]
-    m = (_prep(rough, "roughness", line_cols)
-         .merge(_prep(rut, "rutting", line_cols), on=KEYS, how="outer")
-         .merge(_prep(crack, "cracking", ["ca_id", "breach_flag", "breach_flag_as_per_ca", "status"]), on=KEYS,
-                how="outer"))
-    # one pavement_type per row: cracking's, else roughness', else rutting's
-    m.insert(len(KEYS), "pavement_type", m["cracking_pavement_type"].fillna(m["roughness_pavement_type"])
-             .fillna(m["rutting_pavement_type"]))
+    m = _prep(rough, "roughness", line_cols).merge(_prep(rut, "rutting", line_cols), on=KEYS, how="outer")
+    m.insert(len(KEYS), "pavement_type", m["roughness_pavement_type"].fillna(m["rutting_pavement_type"]))
     m = m.drop(columns=[f"{d}_pavement_type" for d in DEFECTS])
 
     flag = lambda col: num(m[col]).fillna(0)
@@ -119,7 +103,6 @@ def build_intermediate_10m(rough, rut, crack):
     for d in ("roughness", "rutting"):
         m[f"{d}_final_flag"] = ((flag(f"{d}_breach_flag_as_per_parent") == 1)
                                 & (flag(f"{d}_breach_flag_as_per_ca") == 1)).astype(int)
-    m["cracking_final_flag"] = (flag("cracking_breach_flag_as_per_ca") == 1).astype(int)
     m["final_flag"] = m[[f"{d}_final_flag" for d in DEFECTS]].max(axis=1)
 
     # Total status: Closed only when every flagged defect of the row is Closed

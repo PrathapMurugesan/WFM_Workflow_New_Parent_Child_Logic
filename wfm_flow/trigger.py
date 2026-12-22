@@ -9,7 +9,8 @@ trigger.py - process every WFM survey that is 'Survey Final Approved' and not pr
     passed on to run.py:  --no-write  --from <stage>  --to <stage>  --db <database>
 
 For each survey:
-  1. Postgres: wfm_survey_schedule + its wfm_report rows; ready = current_status in WFM_FINAL_STATUSES, D1..D4
+  1. Postgres: wfm_survey_schedule + its wfm_report rows; ready = current_status in WFM_FINAL_STATUSES (Final /
+     Interim Approved), WFM_REQUIRED_REPORTS (D2,D4)
      REPORT_APPROVED, newest validation run not FAILED (WFM_VALIDATION) - metadata.py; zone (master_zone.zone_code),
      phase, cycle, UPC from the schedule row
   2. processed log (state.py): 'ok' is never processed again; 'stopped' only when the upload changed;
@@ -162,6 +163,13 @@ def current_files_check(cfg, sid, upload, validation):
         return None, "files: no current wfm_report_version row - whole upload folder", None
     keys = [r["file_storage_path"] for r in rows if r.get("file_storage_path")]
     kept, left_out, missing = select_current(upload.get("keys", []), keys, sid)
+    from .report_storage import optional_wfm_file
+    optional_missing = {key for key in missing if optional_wfm_file(key, sid)}
+    if optional_missing:
+        rows = [row for row in rows if row.get("file_storage_path") not in optional_missing]
+        missing = [key for key in missing if key not in optional_missing]
+        keys = [key for key in keys if key not in optional_missing]
+        log(f"  optional WFM files missing (skipped): {sorted(optional_missing)}")
     if missing:
         return "files_missing", (f"{len(missing)} of {len(keys)} current file(s) (wfm_report_version) not in "
                                  f"{upload['location']}: {missing[:3]}"), rows
@@ -207,6 +215,9 @@ def run_survey(cfg, d, o):
     # instead of looking it up in the DIC_Staging copy, which can be older than the survey (gold common/db_ids.py)
     env = {**os.environ, "RAW_S3_ROOT": cfg.stage_root(), "PYTHONIOENCODING": "utf-8",
            "SURVEY_ID_OVERRIDE": f"{d['upc']}|{d['phase']}|{d['cycle']}={d['survey_id']}"}
+    for key, field in (("NSV_SURVEY_START_DATE", "survey_start_date"), ("NSV_SURVEY_END_DATE", "survey_end_date")):
+        if d.get(field):
+            env[key] = str(d[field])
     folders, warnings = [], []
     for stage in stages_to_run(cfg, o):
         cmd = [sys.executable, str(RUN_PY), "--scheduled", "--only", stage, "--zone", d["zone"], "--phase", d["phase"],

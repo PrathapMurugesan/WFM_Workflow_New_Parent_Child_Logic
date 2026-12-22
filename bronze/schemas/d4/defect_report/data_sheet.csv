@@ -79,22 +79,22 @@ Cracking Lane Area (sq. m.) @ 10 mtr | R1,BY,number,
 Cracking Lane Area (sq. m.) @ 10 mtr | R2,BZ,number,
 Cracking Lane Area (sq. m.) @ 10 mtr | R3,CA,empty,
 Cracking Lane Area (sq. m.) @ 10 mtr | R4,CB,empty,
-Raveling Lane Area (%) @ 10 mtr | L4,CC,empty,
-Raveling Lane Area (%) @ 10 mtr | L3,CD,empty,
-Raveling Lane Area (%) @ 10 mtr | L2,CE,number,
-Raveling Lane Area (%) @ 10 mtr | L1,CF,number,
-Raveling Lane Area (%) @ 10 mtr | R1,CG,number,
-Raveling Lane Area (%) @ 10 mtr | R2,CH,number,
-Raveling Lane Area (%) @ 10 mtr | R3,CI,empty,
-Raveling Lane Area (%) @ 10 mtr | R4,CJ,empty,
-Patching Area (%) @ 10 mtr | L4,CK,empty,
-Patching Area (%) @ 10 mtr | L3,CL,empty,
-Patching Area (%) @ 10 mtr | L2,CM,number,
-Patching Area (%) @ 10 mtr | L1,CN,number,
-Patching Area (%) @ 10 mtr | R1,CO,number,
-Patching Area (%) @ 10 mtr | R2,CP,number,
-Patching Area (%) @ 10 mtr | R3,CQ,empty,
-Patching Area (%) @ 10 mtr | R4,CR,empty,
+Raveling Lane Area (%) @ 10 mtr | L4,CC,empty,Raveling Lane Area (Sq. m.) @ 10 mtr | L4
+Raveling Lane Area (%) @ 10 mtr | L3,CD,empty,Raveling Lane Area (Sq. m.) @ 10 mtr | L3
+Raveling Lane Area (%) @ 10 mtr | L2,CE,number,Raveling Lane Area (Sq. m.) @ 10 mtr | L2
+Raveling Lane Area (%) @ 10 mtr | L1,CF,number,Raveling Lane Area (Sq. m.) @ 10 mtr | L1
+Raveling Lane Area (%) @ 10 mtr | R1,CG,number,Raveling Lane Area (Sq. m.) @ 10 mtr | R1
+Raveling Lane Area (%) @ 10 mtr | R2,CH,number,Raveling Lane Area (Sq. m.) @ 10 mtr | R2
+Raveling Lane Area (%) @ 10 mtr | R3,CI,empty,Raveling Lane Area (Sq. m.) @ 10 mtr | R3
+Raveling Lane Area (%) @ 10 mtr | R4,CJ,empty,Raveling Lane Area (Sq. m.) @ 10 mtr | R4
+Patching Area (%) @ 10 mtr | L4,CK,empty,Patching Area (Sq. m.) @ 10 mtr | L4
+Patching Area (%) @ 10 mtr | L3,CL,empty,Patching Area (Sq. m.) @ 10 mtr | L3
+Patching Area (%) @ 10 mtr | L2,CM,number,Patching Area (Sq. m.) @ 10 mtr | L2
+Patching Area (%) @ 10 mtr | L1,CN,number,Patching Area (Sq. m.) @ 10 mtr | L1
+Patching Area (%) @ 10 mtr | R1,CO,number,Patching Area (Sq. m.) @ 10 mtr | R1
+Patching Area (%) @ 10 mtr | R2,CP,number,Patching Area (Sq. m.) @ 10 mtr | R2
+Patching Area (%) @ 10 mtr | R3,CQ,empty,Patching Area (Sq. m.) @ 10 mtr | R3
+Patching Area (%) @ 10 mtr | R4,CR,empty,Patching Area (Sq. m.) @ 10 mtr | R4
 Potholes (Area sq m) @ 10 mtr | L4,CS,empty,
 Potholes (Area sq m) @ 10 mtr | L3,CT,empty,
 Potholes (Area sq m) @ 10 mtr | L2,CU,number,

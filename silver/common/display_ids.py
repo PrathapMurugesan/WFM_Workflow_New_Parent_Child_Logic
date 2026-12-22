@@ -9,7 +9,7 @@ Runs once per UPC AFTER all tables are built; only display_defect_id changes (de
                   → {parent display_defect_id}/{child_seq:04d}      e.g. D/051225/N/641795/0001
       breach rows whose parent has none (orphans) → their own D/{ddmmyy}/N/{counter:05d}
   Non-breach rows → NULL.
-  ddmmyy  = tracker survey end date, else the defect_id date (prj.display_id_date_str).
+  ddmmyy  = survey end date (prj.display_id_date_str; WFM schedule / project master / D2 / D1, never tracker or D4).
   counter = one running number per date: it continues after the highest top-level counter of OTHER surveys with
             the same date - in the local output folder (<output root>/**/dlm_kpi/<table>.parquet) AND in S3 silver
             (SILVER_S3_ROOT/**/<folder>/<table>.parquet, exported by run_silver_s3.sh). Each EC2 run has only its own

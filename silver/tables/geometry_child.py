@@ -1,6 +1,6 @@
 """
 geometry_child  (DLM table list; same logic as the DLM pipeline's geometry_builder — see common/geometry.py).
-Built from this run's master_chainage (D4 lanes / chainage / lat-long with data, D1 LRMS NH + section).
+Built from this run's master_chainage (D4 lanes / chainage / lat-long with data, NH: master -> D4 -> D2, section: master).
 Written to <UPC>/dlm_kpi_new (config.HIERARCHY_FOLDER).
 Run alone:  python tables/geometry_child.py [--no-excel]
 """

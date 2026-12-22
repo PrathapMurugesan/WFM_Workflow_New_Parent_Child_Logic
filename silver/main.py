@@ -74,7 +74,7 @@ def find_projects(root, upc_filter=None):
         if os.path.basename(dirpath).lower() in ('silver', 'dlm_kpi', 'dlm_postgres', '_batches'):
             dirnames[:] = []
             continue
-        if any(d.lower() in ('d1', 'd2', 'd4') for d in dirnames):          # D3 is not used
+        if any(d.lower() in ('d2', 'd4') for d in dirnames):                # D1 optional, D3 not used
             if not upc_filter or upc_filter.lower() in os.path.basename(dirpath).lower():
                 found.append(dirpath)
             dirnames[:] = []                      # do not go inside d1..d4
@@ -94,10 +94,22 @@ def run_project(args, steps, project_dir=None):
         prj.describe()
         try:
             print("Loading deliverables:")
-            prj.d4_long
-            prj.tracker_ctx
+            if prj.d4_long.empty:
+                raise ValueError("D4 defect report contains no usable rows")
+            if prj.road.pavement.empty:
+                raise ValueError("Pavement type missing: D4 Data Sheet 'Flexible/Rigid (LHS)' / '(RHS)' has no "
+                                 "Flexible / Rigid value (D1 PavementType is not used)")
+            prj.data_standards
+            if not prj.tracker_ctx.get('survey_end_date'):
+                # detected_on = survey end date: Gold identifies a survey by upc + phase + cycle + detected_on
+                raise ValueError("Survey end date missing: it comes only from the WFM schedule "
+                                 f"(NSV_SURVEY_END_DATE = actual_survey_end_date / actual_end_date) - {prj.survey_date_range[2]}")
+            print(f"  Survey dates: {prj.tracker_ctx['survey_start_date']} → {prj.tracker_ctx['survey_end_date']} "
+                  f"({prj.survey_date_range[2]})")
             prj.print_thresholds()
             print(f"  Survey date: {prj.survey_ts} (defect_id date {prj.survey_date_str})")
+            print(f"  NH number: {prj.nh_number[0]} (from {prj.nh_number[1]}); section code: "
+                  f"{prj.road.section_source}; carriageway: {prj.road.carriageway_source}")
         except Exception as e:
             traceback.print_exc(file=sys.stdout)
             report.append({'upc': prj.upc, 'table': '(load)', 'status': 'FAILED', 'rows': 0, 'breach': 0,
@@ -173,6 +185,16 @@ def run_project(args, steps, project_dir=None):
             traceback.print_exc(file=sys.stdout)
             report.append({'upc': prj.upc, 'table': '(rule checks)', 'status': 'FAILED', 'rows': 0, 'breach': None,
                            'error': f"{type(e).__name__}: {e}"})
+        if set(config.OUTPUT_TABLES).issubset(results) and not any(
+                r['status'] in ('FAILED', 'FAIL') for r in report):
+            from common.output import write_table
+            context = pd.DataFrame([{
+                'upc': prj.upc_slash, 'zone': prj.zone, 'phase': prj.phase, 'cycle': prj.cycle,
+                'source_system': config.SOURCE_SYSTEM, 'detected_on': prj.tracker_ctx['survey_end_date'],
+                'roughness_empty': results['master_roughness_child_10m'].empty,
+                'rutting_empty': results['master_rutting_child_10m'].empty,
+            }])
+            write_table(context, 'wfm_survey_context', prj, breach_copy=False, folder=config.HIERARCHY_FOLDER)
         print(f"\nDone {prj.upc} in {time.time() - t0:.0f}s → {prj.out_dir}")
     return report
 

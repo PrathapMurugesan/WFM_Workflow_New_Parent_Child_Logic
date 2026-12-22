@@ -105,9 +105,28 @@ def run_table(table, build_fn, prj, write=True, apply_finalize=True, breach_copy
         df = fill_master_project(df, prj)                            # project_id, region_id … from the master
     prj.__dict__.setdefault('_built_tables', {})[key or table] = df       # reused by tables built from this one
     print(f"  {summarize(table, df)}")
-    if write and not df.empty:
+    if write:
+        if df.empty and folder == config.HIERARCHY_FOLDER:
+            # Builders return the exact DLM schema even when empty. Use the fixed
+            # contract rather than silently emitting a headerless file.
+            from common.hierarchy import columns_of, PARENT_EXTRA, TEN_M_EXTRA, POTHOLE_COLUMNS
+            name = key or table
+            schemas = {'master_cracking_ca': columns_of('cracking'),
+                       'new_master_pothole': POTHOLE_COLUMNS}
+            for defect in ('roughness', 'rutting', 'cracking'):
+                schemas[f'master_{defect}'] = columns_of(defect) + PARENT_EXTRA.get(defect, [])
+                schemas[f'child_{defect}_as_per_ca'] = columns_of(defect)
+                schemas[f'child_10m_{defect}'] = columns_of(defect) + TEN_M_EXTRA
+            if name in schemas:
+                df = df.reindex(columns=schemas[name])
+            prj._built_tables[name] = df
+        if len(df.columns) == 0:
+            if folder == config.HIERARCHY_FOLDER:
+                raise ValueError(f"{table}: empty output has no schema")
+            print("  nothing to write (internal table without an output schema)")
+            return df
         write_table(df, table, prj, breach_copy=breach_copy, folder=folder)
-        print(f"  written ({time.time() - t0:.0f}s)")
+        print(f"  written ({time.time() - t0:.0f}s)" + (" — empty table" if df.empty else ""))
     elif df.empty:
         print("  nothing to write")
     return df

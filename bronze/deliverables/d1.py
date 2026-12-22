@@ -48,6 +48,7 @@ WORKBOOKS = {
         },
     },
     "ris": {
+        "identify_by_sheets": ["PavementType"],
         "file_names": ["RIS_DataTemplate v1.0.xlsx", "RIS Data Template.xlsx"],
         "sheets": {
             "table_list": {"sheet_names": ["Table List"], "skip": True},     # description sheet of the template
@@ -60,6 +61,13 @@ WORKBOOKS = {
         },
     },
 }
+
+
+# D1 is fully optional for new-format WFM: pavement type comes from D4 (Flexible/Rigid), only D2 + D4 are required.
+for _key, _cfg in WORKBOOKS.items():
+    _cfg["optional"] = True
+    for _sheet, _scfg in _cfg["sheets"].items():
+        _scfg["optional"] = True
 
 
 # =============================================================================

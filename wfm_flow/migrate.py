@@ -7,7 +7,7 @@ videos left out.
 
   from  <WFM_REPORTS_S3_ROOT>/<survey id>/D1..D4/<timestamp>-<file>            (+ zips, see report_storage.py)
   to    <WFM_STAGE_S3>/Zone D/Phase 1/Cycle 2/N_04018_05002_AP/Deliverable 1 - RAMS Data/<file>
-                                                          .../Deliverable 2 - Comparison/...   (d3, d4 alike)
+                                                          .../Deliverable 2 - Comparison/...   (d1, d4 alike; D3 not copied)
         <WFM_STAGE_S3>/_manifests/<survey id>.json        every file: source, size, sha256 / skipped / unreadable
 
 The UPC folder is emptied first, so files of an earlier upload never mix with the new one. The run then reads it
@@ -27,7 +27,8 @@ from .report_storage import ReportStorage
 VIDEO_EXTENSIONS = (".mp4", ".avi", ".mov", ".mkv", ".wmv", ".m4v", ".mpg", ".mpeg", ".3gp", ".flv", ".webm")
 # folder names as in the vendor download (bronze/run_download.py: '^deliverable\s*[-_.]?\s*(\d)')
 DELIVERABLE_FOLDERS = {"d1": "Deliverable 1 - RAMS Data", "d2": "Deliverable 2 - Comparison",
-                       "d3": "Deliverable 3 - GIS Mapping", "d4": "Deliverable 4 - NHAI One & Inspection Sathi Format"}
+                       "d4": "Deliverable 4 - NHAI One & Inspection Sathi Format"}
+SKIPPED_DELIVERABLES = {"d3"}          # D3 (GIS Mapping) is not part of the pipeline: not copied
 WORKERS = 16
 
 
@@ -114,8 +115,10 @@ def migrate(source, survey_id, zone, phase, cycle, upc, dest, log=print, current
         d, _, rest = path.partition("/")
         if PurePosixPath(rest).suffix.lower() in VIDEO_EXTENSIONS:
             return "video", path, None
+        if d in SKIPPED_DELIVERABLES:
+            return "skipped_d3", path, None
         if d not in DELIVERABLE_FOLDERS:
-            return "unreadable", path, f"not in a deliverable folder d1..d4 ({d})"
+            return "unreadable", path, f"not in a deliverable folder d1 / d2 / d4 ({d})"
         try:
             data = upload.read_bytes(path)
         except Exception as e:                                   # noqa: BLE001 - listed in the manifest
@@ -131,6 +134,8 @@ def migrate(source, survey_id, zone, phase, cycle, upc, dest, log=print, current
                 manifest["files"].append(info)
             elif status == "video":
                 manifest["skipped_videos"].append(path)
+            elif status == "skipped_d3":
+                manifest.setdefault("skipped_d3", []).append(path)
             else:
                 manifest["unreadable"].append({"path": path, "error": info})
                 log(f"  cannot copy '{path}': {info}")
@@ -142,7 +147,8 @@ def migrate(source, survey_id, zone, phase, cycle, upc, dest, log=print, current
                     other_files_in_root=upload.other, superseded_uploads=upload.superseded)
     out.put(f"_manifests/{survey_id}.json", json.dumps(manifest, indent=2, default=str).encode("utf-8"))
     log(f"  copied {manifest['copied']} file(s) (deliverables {manifest['deliverables']}), "
-        f"{manifest['videos_skipped']} video(s) left out, {manifest['unreadable_count']} unreadable, "
+        f"{manifest['videos_skipped']} video(s) left out, {len(manifest.get('skipped_d3', []))} D3 file(s) not copied, "
+        f"{manifest['unreadable_count']} unreadable, "
         f"{manifest['zip_entries_recovered']} zip entr(y/ies) recovered")
     return manifest
 

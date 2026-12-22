@@ -12,9 +12,10 @@ Values the pipeline needs (survey_details):
     phase  wfm_survey_schedule.survey_phase            -> '1'
     cycle  wfm_survey_schedule.survey_cycle            -> '2'
 Ready (eligibility) - both must hold, else the survey is not fetched (files may be incomplete or still change):
-    1. wfm_survey_schedule.current_status is one of WFM_FINAL_STATUSES (default 'Survey Final Approved', terminal),
+    1. wfm_survey_schedule.current_status is one of WFM_FINAL_STATUSES (default 'Survey Final Approved,
+       Survey Interim Approved'),
        active, not deleted
-    2. every report of WFM_REQUIRED_REPORTS (default D1,D2,D3,D4) has a wfm_report row (the newest per type) with
+    2. every report of WFM_REQUIRED_REPORTS (default D2,D4; D1 optional) has a wfm_report row (the newest per type) with
        current_status = 'REPORT_APPROVED' - only that status counts (not REPORT_VALIDATED, not approved_at alone)
     3. vendor_submission_validation: a run validates a group of slots (file_versions), so each slot's verdict is the
        newest run that covered it, and the survey is FAILED when any slot is (combine_validation).
@@ -405,7 +406,9 @@ def survey_details(schedule):
             "phase": _clean("phase", schedule.get("survey_phase")), "cycle": _clean("cycle", schedule.get("survey_cycle")),
             "project_name": schedule.get("project_name"), "schedule_name": schedule.get("schedule_name"),
             "ro": schedule.get("_ro_name"), "state": schedule.get("_state_name"), "piu": schedule.get("_piu_name"),
-            "current_status": schedule.get("current_status")}
+            "current_status": schedule.get("current_status"),
+            "survey_start_date": schedule.get("actual_survey_start_date") or schedule.get("actual_start_date"),
+            "survey_end_date": schedule.get("actual_survey_end_date") or schedule.get("actual_end_date")}
 
 
 # =============================================================================

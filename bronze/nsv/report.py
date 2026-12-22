@@ -79,7 +79,7 @@ def report_rows(survey, deliverable, status, manifest=None, error=None):
     for wb_key, wb in manifest.get("workbooks", {}).items():
         wb_base = {**base, "workbook": wb_key, "file": wb.get("file") or ""}
         if wb.get("status") == "missing":
-            rows.append({**wb_base, "status": "WORKBOOK_MISSING", "reason": "expected workbook not found in the folder"
+            rows.append({**wb_base, "status": "optional_missing" if wb.get("optional") else "WORKBOOK_MISSING", "reason": "expected workbook not found in the folder"
                          + (f" - {wb['closest']}" if wb.get("closest") else "")})
             continue
         if wb.get("status") == "split_into_variants":

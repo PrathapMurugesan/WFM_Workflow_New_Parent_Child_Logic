@@ -23,7 +23,7 @@ LANE_PATTERN = re.compile(r"(?<![a-z0-9])([lr])\s*-?\s*([1-4])(?![a-z0-9])")    
 # =============================================================================
 # Expected headers: schemas/<deliverable>/<workbook>/<sheet>.csv
 #   columns: header (required), excel_column + value_type (for the position match, see nsv/headers.py),
-#            aliases (other accepted names, separated by |)
+#            aliases (other accepted names, separated by ; - or | when no name has ' | ' in it)
 # =============================================================================
 def load_schema(schema_file):
     """
@@ -39,7 +39,11 @@ def load_schema(schema_file):
             if not header:
                 continue
             headers.append(header)
-            names = [a.strip() for a in (row.get("aliases") or "").split("|") if a.strip()]
+            raw = row.get("aliases") or ""
+            # separator ';' - a multi-row header has ' | ' inside the name ('... @ 10 mtr | L1'); a plain '|' still
+            # separates names when the aliases have no ' | ' (older schema files)
+            sep = ";" if (";" in raw or " | " in raw) else "|"
+            names = [a.strip() for a in raw.split(sep) if a.strip()]
             if names:
                 aliases[header] = names
             info[header] = {"excel_column": (row.get("excel_column") or "").strip(),

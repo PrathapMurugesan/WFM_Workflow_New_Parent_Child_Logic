@@ -75,9 +75,12 @@ def columns_of(defect):
     return DEFECT_COLUMNS[defect]
 
 
-# master_pothole: same list without the roughness and count columns
+# master_pothole: same list without the roughness and count columns, plus the pothole depths and is_defect
+# (breach_flag = is_defect = area >= 0.1 sq m AND max depth >= 100 mm)
+# Column names and order = the agreed master_pothole list (91 columns, is_duplicate after remarks, no merge_id).
 POTHOLE_COLUMNS = [c for c in BASE_COLUMNS if c not in ('roughness_bi', 'iri_value', 'total_count_of_pothole',
-                                                         'total_count_of_cracking', 'count_of_others_defects')]
+                                                         'total_count_of_cracking', 'count_of_others_defects')
+                   ] + ['max_depth_mm', 'avg_depth_mm', 'is_defect']
 TEN_M_EXTRA = ['irc_threshold_value', 'irc_breach_flag', 'irc_rating', 'irc_road_condition',
                'ca_threshold_value', 'ca_breach_flag', 'ca_rating', 'ca_road_condition']
 # master_rutting: the column list given for it also has the 8 CA / IRC columns of the 10 m table (written as NULL —
@@ -493,6 +496,8 @@ def _rows_at_interval(prj, defect, iv):
         df = finalize(raw, f'master_{defect}_child_100m', prj)
     finally:
         config.CHILD_100M = old
+    if df.empty:
+        return df
     # PCI of a block = mean of its 10 m PCI values (same rule as 100 m / 1 km)
     p10 = prj.pci_lookup[10].rename('pci').reset_index()
     p10['ch'] = p10['ch'] // iv * iv
@@ -712,7 +717,7 @@ def _group_images(g):
 def build_pothole_records(prj):
     """master_pothole (dlm_kpi_new): ONE ROW PER POTHOLE (defect records), DLM pothole column list.
     Every value comes from the NSV pothole row (master_pothole in dlm_kpi, D4 NHAI One sheet): lane, chainage,
-    lat / long, area, severity, breach (NSV severity rule), ratings (D4 Visual Condition), image names (NSV logic).
+    lat / long, area, max / avg depth, severity, breach = is_defect (area + depth rule), ratings (D4 Visual Condition), image names (NSV logic).
     Added: collection_name / level 'parent', side, LHS / RHS 1 km block (parent_start / end_chainage, parent_id),
     id = NSV id {UPC}_master_pothole_{nnnnnn}, parent_id = id (DLM); display_defect_id is set afterwards (breach rows,
     top-level numbers)."""

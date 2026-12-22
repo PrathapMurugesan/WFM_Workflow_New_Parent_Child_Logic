@@ -22,6 +22,9 @@ from datetime import datetime
 
 from ris_kpi import config
 from ris_kpi.common.db_tables import load_db_tables
+from ris_kpi.common.silver import load_silver
+from ris_kpi.common.db_ids import survey_key
+import pandas as pd
 from ris_kpi.common.storage import latest_location, save_run
 from ris_kpi.config import RisTrends as cfg
 from ris_kpi.ris_trends.append import (append_ris_trends_data, keep_new_surveys, load_existing,
@@ -60,11 +63,24 @@ def run_ris_trends(run_time=None):
     tables = {name: load_parent(cfg.SILVER_INPUT_DIR, name, cfg.KEEP_UPCS, cfg.KEEP_PAVEMENT_TYPES)
               for name in dict.fromkeys([cfg.ROUGHNESS_TABLE, cfg.RUTTING_TABLE, cfg.PCI_TABLE])}
     existing = load_existing(cfg.OUTPUT_ROOT, cfg.RIS_TRENDS_OUTPUT_NAME)
+    empty_surveys = set()
+    if cfg.REFRESH_SURVEYS:
+        context = load_silver(cfg.SILVER_INPUT_DIR, config.SURVEY_CONTEXT_TABLE,
+                              columns=["upc", "phase", "cycle", "detected_on", "roughness_empty", "rutting_empty"],
+                              keep_upcs=cfg.KEEP_UPCS)
+        if not context.empty:
+            absent = context["roughness_empty"].str.lower().eq("true") & context["rutting_empty"].str.lower().eq("true")
+            empty_surveys = set(survey_key(context[absent.fillna(False)], ["upc", "phase", "cycle", "detected_on"]))
     if cfg.REFRESH_SURVEYS:                    # every survey of the run: recalculated, replaces its saved rows
         n_new = surveys_in(tables)
         log.info("RIS_TRENDS_REFRESH_SURVEYS: %s survey(s) of this run recalculated", n_new)
     else:                                      # only surveys not saved yet
         tables, n_new = keep_new_surveys(tables, existing)
+    if not n_new and empty_surveys:
+        # Write no fabricated average or PCI, but remove stale trends of a
+        # successfully refreshed survey that now has neither measured defect.
+        out = refresh_ris_trends_data(existing, pd.DataFrame(columns=FINAL_COLUMNS), run_time, empty_surveys)
+        return save_run(out, cfg.OUTPUT_ROOT, cfg.RIS_TRENDS_OUTPUT_NAME, run_time.date())
     if not n_new:
         log.info("No survey to calculate in the silver tables — nothing written (%s unchanged)", output_path)
         return output_path
@@ -86,10 +102,10 @@ def run_ris_trends(run_time=None):
     log.info("ris_trends_data of the new surveys — %s rows × %s cols", f"{len(created):,}", created.shape[1])
 
     # --- 6. Appended to the saved ris_trends_data (created_at = updated_at = this run) -> run date + latest ---
-    if created.empty and existing is not None:
+    if created.empty and existing is not None and not empty_surveys:
         log.info("No row left for the new surveys — nothing written (%s unchanged)", output_path)
         return output_path
-    ris_trends_data = (refresh_ris_trends_data(existing, created, run_time) if cfg.REFRESH_SURVEYS
+    ris_trends_data = (refresh_ris_trends_data(existing, created, run_time, empty_surveys) if cfg.REFRESH_SURVEYS
                        else append_ris_trends_data(existing, created, run_time))
     path = save_run(ris_trends_data, cfg.OUTPUT_ROOT, cfg.RIS_TRENDS_OUTPUT_NAME, run_time.date())
     log.info("RIS trends done in %.1fs — %s", time.time() - start, path)

@@ -116,7 +116,7 @@ aws s3 sync "${S3_IN}" "${LOCAL_IN}" --region "$REGION" --only-show-errors \
   exit 4
 }
 
-for d in d1 d2 d3 d4; do
+for d in d1 d2 d4; do
   [[ -d "${LOCAL_IN}/${d}" ]] && echo "  ${d}: ok" || echo "  ${d}: MISSING"
 done
 
@@ -198,6 +198,10 @@ export SILVER_S3_ROOT="${S3_OUT_ROOT}"
     "${EXTRA[@]}"
 
 RC=$?
+if [[ "$RC" != 0 ]]; then
+  echo "ERROR: Silver validation failed (exit $RC); previous S3 output preserved."
+  exit 3
+fi
 
 # ── 6. Upload Silver output ──────────────────────────────────────────────────
 echo -e "\n[4/4] Uploading to ${S3_OUT}..."

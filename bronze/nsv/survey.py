@@ -93,6 +93,8 @@ def discover_surveys(zones=None, phases=None, cycles=None, upcs=None):
         if not m:
             continue
         f = m.groupdict()
+        if f["deliverable"] in getattr(settings, "IGNORED_DELIVERABLES", ()):
+            continue                                                   # D3: not part of the pipeline
         problems = [f"{key}={f[key]}" for key, allowed in
                     (("zone", settings.ZONES), ("phase", settings.PHASES), ("cycle", settings.CYCLES),
                      ("deliverable", settings.DELIVERABLES)) if f[key] not in allowed]

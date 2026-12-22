@@ -135,16 +135,3 @@ def identify_names(found, expected, threshold, label="workbook", is_file=True, q
         for name in unexpected:
             logger.warning(f"{label} not in the config: '{name}'")
     return identified, missing, unexpected
-
-
-def classify_path(relative_path, groups):
-    """
-    D3: which group does a csv belong to, judging by its folder + file name?
-    groups: {"ca": ["as per ca", "ca"], "irc": ["irc"]} - whole words only ('ca' does not match 'Location').
-    Returns the group name, or None.
-    """
-    text = " " + re.sub(r"[^a-z0-9]+", " ", str(relative_path).lower()) + " "
-    for group, phrases in groups.items():
-        if any(f" {re.sub(r'[^a-z0-9]+', ' ', p.lower()).strip()} " in text for p in phrases):
-            return group
-    return None

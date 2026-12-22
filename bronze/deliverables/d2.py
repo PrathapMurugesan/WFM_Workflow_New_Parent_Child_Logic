@@ -36,6 +36,7 @@ WORKBOOKS = {
         # contains these words AND that has these sheets is the comparison workbook:
         "file_keywords": ["comparison"],
         "identify_by_sheets": ["Comparison as per CA", "Comparison as per IRC"],
+        "identify_any_sheet": True,
         "sheets": {
             # ---- report sheets: saved cell by cell (JSON), not as tables ----
             "summary":           {"sheet_names": ["Summary"], "kind": "cells"},
@@ -70,6 +71,11 @@ WORKBOOKS = {
 # =============================================================================
 # HOW: the flow
 # =============================================================================
+# CA/IRC applicability is checked after extraction; the remaining sheets are optional.
+for _scfg in WORKBOOKS["comparison"]["sheets"].values():
+    _scfg["optional"] = True
+
+
 def run(survey):
     run = Run(DELIVERABLE, survey)          # input: survey's raw folder, output: its bronze folder
 

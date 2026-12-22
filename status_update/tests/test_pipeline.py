@@ -60,14 +60,20 @@ def test_run_updates_the_changed_survey(world):
     rep = out(world, "updated_surveys")
     assert rep[["upc", "phase", "zone", "result"]].fillna("-").values.tolist() == [
         ["N/9", "1", "C", "recalculated"], ["N/9", "2", "-", "no silver folder"]]
+    # Pothole: status table + counted in the view (breach_flag == 1); Cracking: excluded (no status table, no rows)
     pothole = out(world, "master_pothole")
     assert pothole[["defect_reference_id", "current_status", "final_status"]].values.tolist() == [
         ["r2", "CLOSED", "Closed"]]
+    assert not world.has(f"{SETTINGS['output_dir']}/master_cracking_as_per_ca.csv")
     assert out(world, "master_roughness_parent")["defect_reference_id"].tolist() == ["r1"]    # on silver defect_id
     assert out(world, "master_rutting_parent")["defect_reference_id"].isna().all()           # empty defect_id
     view =out(world, "ris_view_data").set_index(["defect_type", "status"])
+    assert not view.index.get_level_values("defect_type").isin(["Cracking"]).any()
     assert view.loc[("Pothole", "close"), "total_defects_ca"] == "1"
     assert view.loc[("Pothole", "open"), "total_defects_ca"] == "0"
+    assert view.loc[("Roughness", "open"), "total_defects_ca"] == "1"
+    assert view.loc[("Total", "open"), "total_defects_ca"] == "1"       # roughness open
+    assert view.loc[("Total", "close"), "total_defects_ca"] == "1"      # pothole closed
     assert view.loc[("Roughness", "open"), "affected_length_ca_m"] == "20.0"    # parent + first CA row breached
     assert set(view["upc"]) == {"N/9"} and set(view["survey_id"]) == {"sv9"}
     assert view["id"].is_unique and (view["created_at"] == view["updated_at"]).all()
@@ -94,7 +100,8 @@ def test_no_change_removes_the_previous_tables(world):
 
 def test_dry_run_writes_nothing(world):
     result = pipeline.run(settings(), dry_run=True)
-    assert len(result["tables"]["ris_view_data"]) == 12
+    # Roughness, Rutting, Pothole, Ravelling, Total x open / close (Cracking excluded: 10, was 12)
+    assert len(result["tables"]["ris_view_data"]) == 10
     assert not [k for k in world.objects if "status_update" in k]
 
 
@@ -155,4 +162,6 @@ def test_survey_without_ravelling(world):
     assert result["tables"]["master_ravelling"].empty
     view = result["tables"]["ris_view_data"].set_index(["defect_type", "status"])
     assert "Ravelling" not in view.index.get_level_values("defect_type")      # no ravelling grain, as in the gold run
+    assert not view.index.get_level_values("defect_type").isin(["Cracking"]).any()
     assert view.loc[("Pothole", "close"), "total_defects_ca"] == 1
+    assert view.loc[("Roughness", "open"), "total_defects_ca"] == 1

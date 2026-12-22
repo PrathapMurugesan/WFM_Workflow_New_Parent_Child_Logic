@@ -21,7 +21,7 @@ import numpy as np
 import pandas as pd
 
 import config
-from common.utils import pick, num, parse_chainage, clean_text, norm_name
+from common.utils import pick, num, parse_chainage, clean_text, norm_name, standardize_nh
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -82,6 +82,23 @@ def vc_label(s):
     return t.map(one), n
 
 
+# D4 Data Sheet 'Flexible/Rigid (LHS / RHS)' -> the pavement names used everywhere (gold KEEP_PAVEMENT_TYPES).
+# Field description of the NHAI One format: '1 for Flexible, 2 for Rigid'. Other text goes through
+# road.PAVEMENT_STANDARD (Asphalt / CC spellings); anything else (UC, blank, ...) -> None.
+D4_PAVEMENT_TYPES = {'flexible': 'Asphalt', 'rigid': 'Cement Concrete', '1': 'Asphalt', '2': 'Cement Concrete',
+                     '1.0': 'Asphalt', '2.0': 'Cement Concrete'}
+
+
+def map_d4_pavement(s):
+    from common.road import PAVEMENT_STANDARD
+    def one(v):
+        if v is None or (isinstance(v, float) and np.isnan(v)):
+            return None
+        k = str(v).strip().lower()
+        return D4_PAVEMENT_TYPES.get(k) or PAVEMENT_STANDARD.get(k)
+    return pd.Series(s, dtype='object').map(one)
+
+
 def d4_to_long(raw):
     cols = list(raw.columns)
     start_c = pick(cols, 'chainage', 'start')
@@ -131,6 +148,26 @@ def d4_to_long(raw):
             else:
                 part[f] = None if f in TEXT_METRICS else np.nan
         frames.append(pd.DataFrame(part))
+    if not frames:
+        # All defect measurements may legitimately be absent. A real D4
+        # lane + chainage + GPS pair still identifies the surveyed segments.
+        for lane, fmap in sorted(lane_cols.items()):
+            if not all(f in fmap for f in ('start_lat', 'start_long')):
+                continue
+            valid = start.notna() & num(raw[fmap['start_lat']]).notna() & num(raw[fmap['start_long']]).notna()
+            if not valid.any() or float(valid.mean()) < config.MIN_LANE_FILL:
+                continue
+            part = {'lane': lane, 'start_chainage': start, 'end_chainage': end,
+                    'nh_number': raw[nh_c] if nh_c else None}
+            for f, _ in GEO_RULES:
+                part[f] = num(raw[fmap[f]]) if f in fmap else np.nan
+            for f, _ in METRIC_RULES:
+                part[f] = None if f in TEXT_METRICS else np.nan
+            frames.append(pd.DataFrame(part).loc[valid])
+        if frames:
+            print("  D4 has valid surveyed GPS/chainage but no defect measurements")
+        else:
+            return pd.DataFrame()
     if n_vc_num:
         print(f"  D4 Visual Condition given as numbers on {n_vc_num:,} cells → labels "
               f"({', '.join(f'{k} = {v}' for k, v in sorted(config.D4_VC_NUMBER_LABELS.items(), reverse=True))})")
@@ -181,10 +218,18 @@ def load_master_project(prj):
     row = None
     if 'upc' in df:
         hit = df[df['upc'].map(_upc_key) == want]
+        if len(hit) > 1:
+            distinct = hit.drop_duplicates()
+            if len(distinct) > 1:
+                raise ValueError(f'Project master has ambiguous UPC {prj.upc}; correct mapping before processing')
         row = hit.iloc[0] if len(hit) else None
     if row is None and 'alternate_upcs' in df:
         alt = df['alternate_upcs'].map(lambda s: {_upc_key(x) for x in re.split(r'[\n,;|]+', s) if x.strip()})
         hit = df[alt.map(lambda s: want in s)]
+        if len(hit) > 1:
+            distinct = hit.drop_duplicates()
+            if len(distinct) > 1:
+                raise ValueError(f'Project master has ambiguous UPC {prj.upc}; correct mapping before processing')
         row = hit.iloc[0] if len(hit) else None
     if row is None:
         print(f"  WARNING: UPC {prj.upc} not in project master — {', '.join(out)} stay NULL")
@@ -290,9 +335,11 @@ def load_tracker_context(prj):
     ds['pothole'] = dict(ds['cracking'])
     s0, s1 = pd.to_datetime(val('survey_start'), errors='coerce'), pd.to_datetime(val('survey_end'), errors='coerce')
     n = lambda k: (float(num(pd.Series([val(k)])).iloc[0]) if pd.notna(num(pd.Series([val(k)])).iloc[0]) else None)
+    # Survey dates are NOT taken from the tracker (WFM schedule / project master / D2 / D1 only, see
+    # Project.survey_date_range); the tracker row is still used for standards and road attributes.
+    if pd.notnull(s0) or pd.notnull(s1):
+        print(f"  tracker: survey dates {s0} → {s1} ignored (survey dates never come from the tracker)")
     ctx.update({
-        'survey_start_date': s0.date() if pd.notnull(s0) else None,
-        'survey_end_date': s1.date() if pd.notnull(s1) else None,
         'piu': txt('piu'), 'contractor': txt('contractor'), 'ae_ie': txt('ae_ie'), 'state': txt('state'),
         'pavement_type': txt('pavement_type'), 'pci': n('pci'),
         'total_length_km': n('total_length_km'), 'lane_length_km': n('lane_length_km'),
@@ -536,7 +583,8 @@ class Project:
         self.now_ts = pd.Timestamp.now()
         self.out_dir = os.path.join(self.output_root, f"Zone={self.zone}", f"Phase={self.phase}",
                                     f"Cycle={self.cycle}", f"UPC={self.upc}")          # same layout as bronze
-        self.d_dirs = {k: self._latest_run(os.path.join(self.project_dir, k)) for k in ['d1', 'd2', 'd4']}   # D3 is not used
+        # d1: optional, only for section_code / carriageway when master_upc_project has none. D3 is not used.
+        self.d_dirs = {k: self._latest_run(os.path.join(self.project_dir, k)) for k in ['d1', 'd2', 'd4']}
         self.sources_used = {}          # label → file actually used (printed + written to the run log)
 
     def describe(self):
@@ -623,6 +671,43 @@ class Project:
 
     # ── deliverables (loaded once, on first use) ───────────────────────────
     @cached_property
+    def d4_pavement(self):
+        """Pavement type per D4 10 m row and side, from the D4 Data Sheet 'Flexible/Rigid (LHS)' / '(RHS)' columns
+           (D1 PavementType is not used): Flexible -> Asphalt, Rigid -> Cement Concrete (also 1 / 2, see
+           D4_PAVEMENT_TYPES). LHS = L lanes (Increasing), RHS = R lanes (Decreasing).
+           Columns: start, end (= start + 10), nh_number, section_code, direction, pavement_type."""
+        files = (self.find_files('d4', 'defect', 'report') or
+                 self.locate('d4', 'D4 defect report', ('data_sheet',),
+                             [('rut depth',), ('roughness',), ('@ 10 mtr',)]))
+        cols_out = ['start', 'end', 'nh_number', 'section_code', 'direction', 'pavement_type']
+        parts = []
+        for f in files:
+            raw = self.read_any(f)
+            cols = list(raw.columns)
+            start_c = pick(cols, 'chainage', 'start')
+            nh_c = pick(cols, 'nh', 'number')
+            if start_c is None:
+                continue
+            start = parse_chainage(raw[start_c])
+            for side, direction in (('lhs', 'Increasing'), ('rhs', 'Decreasing')):
+                c = pick(cols, 'flexible', 'rigid', side)
+                if c is None:
+                    continue
+                parts.append(pd.DataFrame({
+                    'start': start, 'end': start + 10,
+                    'nh_number': raw[nh_c].map(standardize_nh) if nh_c else None,
+                    'section_code': None, 'direction': direction,
+                    'pavement_type': map_d4_pavement(raw[c])}))
+        if not parts:
+            print("  WARNING: D4 Data Sheet has no 'Flexible/Rigid (LHS)' / '(RHS)' column - no pavement type")
+            return pd.DataFrame(columns=cols_out)
+        out = pd.concat(parts, ignore_index=True).dropna(subset=['start', 'pavement_type'])
+        out = out.drop_duplicates(['direction', 'start'], keep='first').sort_values(['direction', 'start'])
+        counts = out.groupby(['direction', 'pavement_type']).size().to_dict()
+        print(f"  D4 pavement type (Flexible/Rigid): {counts}")
+        return out[cols_out].reset_index(drop=True)
+
+    @cached_property
     def d4_long(self):
         files = (self.find_files('d4', 'defect', 'report') or
                  self.locate('d4', 'D4 defect report', ('data_sheet',),
@@ -632,6 +717,9 @@ class Project:
         if not files:
             raise FileNotFoundError("D4 10m defect report not found")
         df = pd.concat([d4_to_long(self.read_any(f)) for f in files], ignore_index=True)
+        if 'lane' not in df.columns or df.empty:
+            raise ValueError("D4 Data Sheet has no lane-wise columns (L1 / R1 ... chainage, GPS or measurements): "
+                             "lane + chainage information is required even when no defect was measured")
         print(f"  D4 10m report: {[os.path.basename(f) for f in files]} → lanes {sorted(df['lane'].unique())}, {len(df):,} lane-rows")
         self.lane_correction_audit = None
         if getattr(config, 'LANE_CORRECTION', False):
@@ -665,32 +753,73 @@ class Project:
 
     @cached_property
     def d2_ca(self):
-        return self.read_first('d2', '_ca', exclude=('irc',))
+        files = self.find_files('d2', 'comparison_ca', exclude=('comparison_irc',)) or self.find_files('d2', 'comparison_as_per_ca')
+        return self.read_any(files[0]) if files else pd.DataFrame()
 
     @cached_property
     def d2_irc(self):
-        return self.read_first('d2', 'irc')
+        files = self.find_files('d2', 'comparison_irc') or self.find_files('d2', 'comparison_as_per_irc')
+        return self.read_any(files[0]) if files else pd.DataFrame()
 
+    # ── optional D1 (only section_code / carriageway fallback; empty when D1 was not delivered) ──
     @cached_property
     def d1_lrp(self):
         return self.read_first('d1', 'lrpmaster')
 
     @cached_property
-    def d1_pavement(self):
-        return self.read_first('d1', 'pavementtype')
-
-    @cached_property
-    def d1_serviceroad(self):
-        return self.read_first('d1', 'serviceroad')
-
-    @cached_property
     def d1_carriageway(self):
         return self.read_first('d1', 'carriagewaytype')
+
+    @staticmethod
+    def _main_nh(df, label):
+        """Most frequent standardised 'NH Number' of a table (None when it has no such column / value)."""
+        c = pick(list(df.columns), 'nh', 'number') if not df.empty else None
+        if c is None:
+            return None
+        v = df[c].map(standardize_nh).dropna()
+        v = v[v.astype(str).str.strip() != '']
+        if v.empty:
+            return None
+        nh = v.mode().iloc[0]
+        if v.nunique() > 1:
+            print(f"  WARNING: {label} NH Number has {v.nunique()} values {sorted(v.unique())[:5]} - most frequent: {nh}")
+        return nh
+
+    @cached_property
+    def nh_number(self):
+        """(value, source) of the survey's NH number: master_upc_project nh_number, else the D4 Defect Report
+           'NH Number', else the D2 Comparison (CA, then IRC) 'NH Number'. D1 is never used."""
+        m = standardize_nh(self.master_project.get('nh_number')) if self.master_project.get('nh_number') else None
+        if m:
+            return m, 'master_upc_project'
+        d4 = self._main_nh(self.d4_long, 'D4 Defect Report') if not self.d4_long.empty and 'nh_number' in self.d4_long else None
+        if d4:
+            return d4, 'D4 Defect Report NH Number'
+        for label, df in (('D2 CA', self.d2_ca), ('D2 IRC', self.d2_irc)):
+            d2 = self._main_nh(df, label)
+            if d2:
+                return d2, f'{label} NH Number'
+        return None, 'none (master / D4 / D2 have no NH number)'
 
     @cached_property
     def road(self):
         from common.road import RoadContext
         return RoadContext(self)
+
+    @cached_property
+    def pci_sheet_available(self):
+        files = [path for path in self.find_files('d4', 'crri', 'pci')
+                 if any(name in os.path.basename(path).lower()
+                        for name in ('highways', 'rural_roads', 'urban_roads', '_mdr'))]
+        for path in files:
+            try:
+                if not self.read_any(path).dropna(how='all').empty:
+                    self.sources_used['PCI reference'] = os.path.basename(path)
+                    return True
+            except (OSError, ValueError) as exc:
+                print(f"  WARNING: PCI reference unreadable: {path}: {exc}")
+        self.sources_used['PCI reference'] = 'not available; PCI skipped'
+        return False
 
     @cached_property
     def pci_lookup(self):
@@ -704,68 +833,92 @@ class Project:
 
     @cached_property
     def tracker_ctx(self):
-        """Survey context. New format (no tracker): survey start / end = the survey date range of the data
-           (survey_date_range), CA / IRC standard per defect from D2 (data_standards). A tracker given with
-           --tracker still wins where it has a value."""
+        """Survey context. Survey start / end = survey_date_range ONLY (never the tracker, never D4);
+           CA / IRC standard per defect from D2 (data_standards) unless a tracker row gives it."""
         ctx = copy.deepcopy(self._tracker_raw)
         start, end, how = self.survey_date_range
-        ctx['survey_start_date'] = ctx['survey_start_date'] or start
-        ctx['survey_end_date'] = ctx['survey_end_date'] or end or ctx['survey_start_date']
-        if not ctx.get('found'):
+        ctx['survey_start_date'] = start
+        ctx['survey_end_date'] = end                 # WFM schedule only (no fallback to the start date)
+        if not ctx.get('found') or os.environ.get('NSV_D2_STANDARD', '').strip():
             ctx['defect_standards'] = self.data_standards
         print(f"  survey dates: {ctx['survey_start_date']} → {ctx['survey_end_date']} ({how}) | standards: "
               + ", ".join(f"{d} {v['standard']}" for d, v in ctx['defect_standards'].items()))
         return ctx
 
     @cached_property
+    def inputs_survey_date(self):
+        """(date, cell) of 'Date of Survey' in the D2 'Inputs (Thresholds)' sheet (inputs_thresholds_cells.json):
+           the first filled cell right of the label in the same row. (None, None) when absent / unreadable."""
+        path = find_meta(self, 'threshold', 'cells')
+        if not path:
+            return None, None
+        with open(path, encoding='utf-8') as f:
+            cells = json.load(f).get('cells', [])
+        grid = {}
+        for c in cells:
+            r, col = _split_cell(c.get('cell'))
+            if r is not None and c.get('value') not in (None, ''):
+                grid[(r, col)] = (c['value'], c.get('cell'))
+        for (r, col), (v, _) in sorted(grid.items()):
+            if 'date of survey' in str(v).strip().lower() or 'survey date' in str(v).strip().lower():
+                right = sorted((cc, vv) for (rr, cc), vv in grid.items() if rr == r and cc > col)
+                if right:
+                    value, cell = right[0][1]
+                    d = read_dates([value]).iloc[0]
+                    if pd.notna(d):
+                        return d.date(), cell
+                return None, None
+        return None, None
+
+    @cached_property
     def survey_date_range(self):
-        """(start, end, source): earliest / latest survey date of the data — D1 LRP master 'Survey Date', else the
-           D4 NHAI One pothole 'Datetime'; (None, None, …) when neither has a date."""
-        for label, df, kw in (("D1 LRP Survey Date", self.d1_lrp, ('survey', 'date')),
-                              ("D4 pothole Datetime", self.potholes_src, ('datetime',))):
-            c = pick(df.columns, *kw) if not df.empty else None
-            s = read_dates(df[c]).dropna() if c else pd.Series(dtype='datetime64[ns]')     # ISO, else day first
-            if len(s):
-                return s.min().date(), s.max().date(), label
-        return None, None, "no survey date in D1 / D4"
+        """(start, end, source) of the survey:
+           start = NSV_SURVEY_START_DATE (WFM schedule actual_survey_start_date, else actual_start_date), else the D2
+                   'Inputs (Thresholds)' 'Date of Survey'
+           end   = NSV_SURVEY_END_DATE (WFM schedule actual_survey_end_date, else actual_end_date) ONLY
+           Never master_upc_project, the D2 comparison sheets, the tracker, D4 or D1.
+           No end date -> detected_on missing -> Silver stops (Gold identifies a survey by its detected_on)."""
+        env_start = read_dates([os.environ.get('NSV_SURVEY_START_DATE') or None]).iloc[0]
+        env_end = read_dates([os.environ.get('NSV_SURVEY_END_DATE') or None]).iloc[0]
+        start, how = (env_start.date(), "WFM schedule") if pd.notna(env_start) else (None, None)
+        if start is None:
+            d, cell = self.inputs_survey_date
+            if d:
+                start, how = d, f"D2 Inputs (Thresholds) Date of Survey ({cell})"
+        end = env_end.date() if pd.notna(env_end) else None
+        src = f"start: {how or 'none'}; end: {'WFM schedule' if end else 'none (end date only from the WFM schedule)'}"
+        return start, end, src
 
     @cached_property
     def data_standards(self):
         """CA / IRC standard per defect from D2: CA when D2 has the 'Comparison as per CA' sheet, IRC when it has
            only the IRC one, else CA."""
-        std = 'CA' if not self.d2_ca.empty else ('IRC' if not self.d2_irc.empty else 'CA')
+        std = os.environ.get('NSV_D2_STANDARD', '').strip().upper()
+        if std not in ('', 'CA', 'IRC'):
+            raise ValueError('NSV_D2_STANDARD must be CA or IRC')
+        if std and (self.d2_ca if std == 'CA' else self.d2_irc).empty:
+            raise ValueError(f'Mapped D2 {std} comparison missing or empty')
+        if self.d2_ca.empty and self.d2_irc.empty:
+            raise ValueError('No usable D2 CA/IRC comparison')
+        std = std or ('CA' if not self.d2_ca.empty else 'IRC')
         return {d: {'standard': std} for d in ['ravelling', 'rutting', 'cracking', 'roughness', 'pothole']}
 
     @cached_property
     def survey_ts(self):
-        """Project survey date: D4 potholes Datetime → D1 LRP Survey Date → tracker start."""
-        def mode_date(df, *kw):
-            c = pick(df.columns, *kw) if not df.empty else None
-            if not c:
-                return None
-            s = read_dates(df[c]).dropna()
-            return s.mode().iloc[0] if len(s) else None
-        ts = mode_date(self.potholes_src, 'datetime') or mode_date(self.d1_lrp, 'survey', 'date')
-        if ts is None:
-            raw = self._tracker_raw['survey_start_date'] or self.survey_date_range[0]
-            ts = pd.Timestamp(raw) if raw else None
-        return ts
+        """Survey date of the rows ('survey_date' column): the survey END date (= detected_on), else the start.
+           Never D4 / tracker."""
+        raw = self.tracker_ctx.get('survey_end_date') or self.tracker_ctx.get('survey_start_date')
+        return pd.Timestamp(raw) if raw else None
 
     @property
     def survey_date_str(self):
-        """ddmmyy used in defect_id — as the DLM notebook: the FIRST non-empty Datetime of the D4 NHAI One pothole
-           sheet (file order), else the run date. (survey_ts, used for the date columns, is separate.)"""
-        d = self.potholes_src
-        c = pick(d.columns, 'datetime') or pick(d.columns, 'date') if not d.empty else None
-        s = pd.to_datetime(d[c], errors='coerce').dropna() if c else pd.Series(dtype='datetime64[ns]')
-        return (s.iloc[0] if len(s) else self.run_ts).strftime('%d%m%y')
+        """ddmmyy used in defect_id: the survey end date (survey_ts), else the run date. Not the D4 pothole Datetime."""
+        return (self.survey_ts or self.run_ts).strftime('%d%m%y')
 
     @property
     def display_id_date_str(self):
-        """ddmmyy used in display_defect_id: the survey end date (data, or the tracker when one is given), else
-           survey_date_str (DLM notebook)."""
-        raw = self.tracker_ctx.get('survey_end_date')
-        return pd.Timestamp(raw).strftime('%d%m%y') if raw else self.survey_date_str
+        """ddmmyy used in display_defect_id: the survey end date, same as defect_id."""
+        return self.survey_date_str
 
     def threshold_name_for(self, defect):
         std = self.tracker_ctx['defect_standards'].get(defect, {}).get('standard')

@@ -26,6 +26,9 @@ CRRI_TABLE = {"columns": "A:Y"}     # A:Y = the PCI table; column AA holds the l
 
 WORKBOOKS = {
     "crri_pci": {
+        "file_keywords": ["pci"],
+        "identify_any_sheet": True,
+        "identify_by_sheets": ["HIGHWAYS(CRRI.PCI-PK)", "RURAL ROADS (CRRI.PCI-PK)", "MDR (CRRI.PCI-PK)", "UrbanRoads (CRRI.PCI-PK)"],
         "file_names": ["CRRI_PCI(IRC82-2023).xlsm"],
         "sheets": {
             "rural_roads": {"sheet_names": ["RURAL ROADS (CRRI.PCI-PK)"], **CRRI_TABLE, "optional": True},  # road class
@@ -76,6 +79,13 @@ IMAGE_FOLDERS = {
 
 # Workbooks (keys of WORKBOOKS) that locate the images: lane lat/long per chainage + NSV Cracks run offsets.
 IMAGE_LOCATION = {"defect_report": "defect_report", "sheet": "Data Sheet", "nsv_cracks": "nsv_cracks"}
+
+
+# Only the named sheet is mandatory for new-format WFM.
+for _key, _cfg in WORKBOOKS.items():
+    _cfg["optional"] = _key != "defect_report"
+    for _sheet, _scfg in _cfg["sheets"].items():
+        _scfg["optional"] = (_key, _sheet) != ("defect_report", "data_sheet")
 
 
 # =============================================================================

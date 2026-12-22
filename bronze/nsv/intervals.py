@@ -1,5 +1,5 @@
 """
-intervals.py - master table of reporting intervals: one row per UPC, built from what d1 / d2 already saved
+intervals.py - master table of reporting intervals: one row per UPC, built from what d2 already saved
 (nothing is extracted again).
 
     Zone, Project_Name, Phase, Cycle, UPC_code,
@@ -13,7 +13,7 @@ Where the intervals come from, in this order:
     2. a value still empty: the most common value of 'Current Cycle | <parameter> | Reporting Interval' in the
        comparison tables (comparison_ca -> _CA, comparison_irc -> _IRC).
     Ravelling is filled only when a file has it (today's templates have Roughness, Rutting, Cracking).
-Project_Name: d1 visual condition column 'Project Name', else the d2 comparison workbook's file name.
+Project_Name: the d2 comparison workbook's file name (D1 is not used).
 
 Saved as  master/reporting_intervals.parquet + .csv  in the output (settings.MASTER_FOLDER).
 Each update adds its UPCs; a UPC already in the table (same zone / phase / cycle / UPC) is replaced by the new row.
@@ -122,17 +122,9 @@ def from_tables(storage, files):
 # =============================================================================
 # project name
 # =============================================================================
-def project_name(storage, d1_files, d2_files):
-    path = next((f for f in d1_files if f.endswith("visual_condition_visual_condition.parquet")), None)
-    if path:
-        df = _read_parquet(storage, path)
-        column = next((c for c in df.columns if re.sub(r"[^a-z]", "", c.lower()) == "projectname"), None)
-        if column:
-            names = df[column].dropna().astype(str).str.strip()
-            names = names[names != ""]
-            if len(names):
-                return names.mode()[0]
-    manifest = next((f for f in d2_files if f.endswith("d2_manifest.json")), None)    # fallback: workbook name
+def project_name(storage, d2_files):
+    """The d2 comparison workbook's file name (without the month prefix). D1 is not used."""
+    manifest = next((f for f in d2_files if f.endswith("d2_manifest.json")), None)
     if manifest:
         workbooks = json.loads(storage.read_bytes(manifest)).get("workbooks", {})
         name = next((wb.get("file") for wb in workbooks.values() if wb.get("file")), None)
@@ -165,7 +157,7 @@ def interval_row(storage, survey):
             found.update(extra)
             sources.append("comparison tables")
     row = {"Zone": zone, "Phase": phase, "Cycle": cycle, "UPC_code": upc_folder.replace("-", "/"),
-           "Project_Name": project_name(storage, _latest_files(storage, bronze, "d1"), d2_files),
+           "Project_Name": project_name(storage, d2_files),
            "Interval_Source": " + ".join(sources) or "not found",
            "Updated_At": datetime.now().isoformat(timespec="seconds")}
     for parameter in PARAMETERS:

@@ -25,6 +25,11 @@ MASTER_PROJECT_PATH = _MASTERS[-1] if _MASTERS else _os.environ.get('NSV_MASTER_
 MASTER_PROJECT_COLUMNS = {
     'project_id': 'id', 'region_id': 'region_id', 'piu_id': 'piu_id', 'state_id': 'state_id',
     'zone_id': 'nsv_zone_id', 'contractor_id': 'contractor_id', 'ae_ie_id': 'ae_ie_id',
+    # Optional columns: populated only if actually present in the export.
+    'nh_number': 'nh_number', 'section_code': 'section_code', 'carriageway': 'carriageway',
+    'survey_start_date': 'survey_start_date', 'survey_end_date': 'survey_end_date',
+    'project_name': 'project_name',
+
 }
 SCHEMA_WORKBOOK = None   # r"D:\NSV\Schema\nsv_defect_schema_master 1.xlsx"  (optional)
 
@@ -201,11 +206,13 @@ IMAGE_SEPARATOR = ', '
 IMAGE_NAME_MAX_CHARS = int(_os.environ.get('NSV_IMAGE_NAME_MAX_CHARS', '512'))
 CRACK_IMAGE_TOLERANCE_M = 5.0
 
-# ── master_pothole breach_flag / road_condition ──────────────────────────────
-#   breach_flag = 0 when the pothole's SEVERITY starts with one of these words (case-insensitive), else 1.
-#   Only the severity column is used (not type of defect). Blank severity → 1 (a recorded pothole).
+# ── master_pothole breach_flag / is_defect / road_condition ──────────────────
+#   breach_flag = is_defect = 1 when Area (sq m) >= POTHOLE_MIN_AREA_SQM AND Max Depth (mm) >= POTHOLE_MIN_DEPTH_MM,
+#   else 0 (a blank area or depth -> 0). Severity is kept as delivered but no longer decides the breach.
 #   road_condition comes ONLY from breach_flag: 1 → POTHOLE_ROAD_CONDITION[1], 0 → POTHOLE_ROAD_CONDITION[0].
-POTHOLE_NO_BREACH_SEVERITY = ['low', 'delamination']
+POTHOLE_MIN_AREA_SQM = 0.1
+POTHOLE_MIN_DEPTH_MM = 100
+POTHOLE_NO_BREACH_SEVERITY = ['low', 'delamination']   # no longer used for the breach (kept for old tools)
 POTHOLE_ROAD_CONDITION = {1: 'Bad', 0: 'Good'}
 
 # ── DQ checks against D2 ─────────────────────────────────────────────────────

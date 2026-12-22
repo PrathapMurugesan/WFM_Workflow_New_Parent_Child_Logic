@@ -1,13 +1,13 @@
 """
 geometry_parent / geometry_child — same logic as the DLM pipeline (src/hierarchy/geometry_builder.py), built from
-this run's master_chainage (D4 lanes / chainage / lat-long, D1 LRMS NH + section).
+this run's master_chainage (D4 lanes / chainage / lat-long, NH: master -> D4 -> D2, section: master).
 
 geometry_child (13 columns): one row per lane per 10 m of master_chainage where that lane has D4 data
   (master_chainage lane columns are filled only from D4 lane-rows with data; L1 / L2 / R1 / R2 columns that are
   always written but NULL do not give rows).
   id = child_id = {UPC}_{lane}_{int(start)}_{int(end)}; parent_id = {UPC}_geometry_parent
   lane, start / end chainage, start / end latitude / longitude  ← the lane's D4 values in master_chainage
-  nh_number / section_code  ← ONE value for the whole UPC (DLM): first non-null of master_chainage (D1 LRMS),
+  nh_number / section_code  ← ONE value for the whole UPC (DLM): first non-null of master_chainage (master -> D4 -> D2 NH Number),
                                NH as NH-<n>; none → 'NH-Unknown' / ''
   direction  ← config.LANE_TO_DIRECTION (L = Increasing, R = Decreasing)
   Rows in lane order (L1, L2 … R1 …), then chainage.

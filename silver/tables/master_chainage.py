@@ -1,8 +1,8 @@
 """
 master_chainage
   One row per 10 m chainage of the UPC (column layout as the DLM notebook's master_chainage).
-  Sources: deliverables only — D4 defect report (lanes, chainage, lat/long), D1 (NH, section, carriageway,
-  pavement type, pavement extent), folder path (upc, zone, phase, cycle). No backup source is used.
+  Sources: D4 defect report (lanes, chainage, lat/long, Flexible/Rigid pavement type), NH number (master ->
+  D4 -> D2), section code / carriageway (master_upc_project, else optional D1, else NULL), folder path.
 
   chainage_start / chainage_end   straight from the D4 defect report rows (no D1): one row per D4 10 m,
                                   chainage_end = chainage_start + 10
@@ -19,11 +19,11 @@ master_chainage
                                   ('lane_extent' = DLM: start lat/long of the lane with the lowest start,
                                   end lat/long of the lane with the highest end; tie → lowest lane number)
   lhs_pavement_type / rhs_pavement_type
-                                  D1 pavement type for the side's direction (Increasing / Decreasing); filled where
-                                  the side has D4 lanes in the 10 m or the 10 m lies inside a D1 pavement interval
+                                  D4 'Flexible/Rigid (LHS / RHS)' of the 10 m (Flexible -> Asphalt, Rigid -> Cement
+                                  Concrete); filled where the side has D4 lanes in the 10 m or a D4 pavement value
                                   of that direction, else NULL
   nh_number / section_code / carriageway
-                                  D1 lookup at chainage_start, Increasing side (unchanged)
+                                  nh: master -> D4 -> D2; section / carriageway: master -> D1 -> NULL
   created_at                      run timestamp
   Every column is always written, also when it is NULL for the whole UPC.
 Run alone:  python tables/master_chainage.py [--no-excel]
@@ -117,17 +117,20 @@ def _side(lb, prefix, side, mode):
 
 
 def _inside_pavement(pav, ch, direction):
-    """True where chainage ch lies inside a D1 pavement interval of exactly this direction
-    (D1 without a direction column → any interval)."""
+    """True where chainage ch lies inside a D4 pavement 10 m [start, end) of exactly this direction
+    (LHS = Increasing, RHS = Decreasing)."""
     if pav.empty:
         return np.zeros(len(ch), bool)
     d = pav['direction'].fillna('').str.lower() if 'direction' in pav else pd.Series('', index=pav.index)
     pv = pav[d == direction.lower()] if (d != '').any() else pav
     if pv.empty:
         return np.zeros(len(ch), bool)
+    pv = pv.sort_values('start')
     S, E = pv['start'].values.astype(float), pv['end'].values.astype(float)
-    c = np.asarray(ch, float)[:, None]
-    return ((S <= c) & (c < E)).any(axis=1)
+    c = np.asarray(ch, float)
+    i = np.searchsorted(S, c, side='right') - 1
+    ic = np.clip(i, 0, len(S) - 1)
+    return (i >= 0) & (c < E[ic])
 
 
 def build(prj):
@@ -165,7 +168,7 @@ def build(prj):
 
     # ── LHS / RHS ──
     mode = getattr(config, 'MASTER_CHAINAGE_SIDE_GPS', 'lane_extent')
-    pav = prj.road.pavement                                   # D1 pavement type (lhs / rhs_pavement_type only)
+    pav = prj.road.pavement                                   # D4 Flexible/Rigid (lhs / rhs_pavement_type)
     for side, prefix, direction, rep_lane in SIDES:
         out = out.merge(_side(lb, prefix, side, mode), on='chainage_start', how='left')
         ch = out['chainage_start'].values.astype(float)

@@ -107,11 +107,11 @@ def test_migrate_layout(env):
     files = sorted(p.relative_to(upc).as_posix() for p in upc.rglob("*") if p.is_file())
     assert files == ["Deliverable 1 - RAMS Data/LRMS_DataTemplate.xlsx",
                      "Deliverable 2 - Comparison/D2 Comparison File.xlsm",
-                     "Deliverable 3 - GIS Mapping/GIS Mapping -As Per CA/GIS Shape Files/Cracking/Cracking.shp",
                      "Deliverable 4 - NHAI One & Inspection Sathi Format/Crack_Images_DHMS/L1/a.jpg"]
     assert (upc / "Deliverable 1 - RAMS Data/LRMS_DataTemplate.xlsx").read_bytes() == b"new"     # newest upload
     assert m["earlier_files_removed"] == 1 and m["videos_skipped"] == 1 and m["unreadable_count"] == 0
-    assert m["deliverables"] == ["d1", "d2", "d3", "d4"]
+    assert m["deliverables"] == ["d1", "d2", "d4"]                  # D3 (GIS) is not copied
+    assert [p.rsplit("/", 1)[-1] for p in m["skipped_d3"]] == ["Cracking.shp"]
     assert (env["stage"] / "_manifests" / f"{SID}.json").is_file()
 
 
@@ -123,7 +123,7 @@ def test_bronze_finds_the_stage_layout(env):
     import run_download
     folders, rows, missing = run_download.find_deliverables(env["stage"], [UPC])
     assert not missing
-    assert sorted(folders) == [f"nsv/zone=D/phase=1/cycle=2/N-04018-05002-AP/d{i}" for i in (1, 2, 3, 4)]
+    assert sorted(folders) == [f"nsv/zone=D/phase=1/cycle=2/N-04018-05002-AP/d{i}" for i in (1, 2, 4)]   # no D3
 
 
 def test_trigger_runs_new_survey_once(env):
@@ -243,11 +243,13 @@ def test_validation_modes():
 
 
 def test_trigger_waits_for_the_reports_and_logs_why(env, capsys):
-    env["items"][0] = schedule(reports={"D1": "REPORT_APPROVED", "D2": "REPORT_APPROVED", "D3": "REPORT_SUBMITTED"})
+    # required = D2,D4: D2 not approved -> waits; D1 / D3 status never matters
+    env["items"][0] = schedule(reports={"D1": "REPORT_SUBMITTED", "D2": "REPORT_SUBMITTED", "D3": "REPORT_SUBMITTED",
+                                        "D4": "REPORT_APPROVED"})
     assert env["trigger"].main([]) == 0
     assert env["calls"]() == []
     out = capsys.readouterr().out
-    assert "D3: REPORT_SUBMITTED (needs REPORT_APPROVED)" in out and "D4: no report" in out
+    assert "D2: REPORT_SUBMITTED (needs REPORT_APPROVED)" in out and "D1:" not in out and "D3:" not in out
     env["items"][0] = schedule(validation={"status": "FAILED", "error_count": 3})       # default not_failed: waits
     assert env["trigger"].main([]) == 0
     assert env["calls"]() == [] and "not_ready - validation: FAILED (3 errors)" in capsys.readouterr().out
@@ -263,7 +265,16 @@ def test_final_approved_without_any_report_is_counted_quietly(env, capsys):
     out = capsys.readouterr().out
     assert "'no_reports': 1" in out and "skip " not in out
     assert env["trigger"].main(["--dry-run"]) == 0
-    assert "no_reports - D1: no report" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    # default WFM_REQUIRED_REPORTS = D2,D4: D1 is optional (pavement type comes from D4)
+    assert "no_reports - D2: no report; D4: no report" in out and "D1: no report" not in out
+
+
+def test_default_required_reports_are_d2_d4():
+    from wfm_flow.settings import DEFAULTS
+    assert DEFAULTS["WFM_REQUIRED_REPORTS"] == "D2,D4"
+    assert set(s.strip() for s in DEFAULTS["WFM_FINAL_STATUSES"].split(",")) == {
+        "Survey Final Approved", "Survey Interim Approved"}
 
 
 def test_upload_found_in_a_year_folder(env):
@@ -386,7 +397,7 @@ def test_trigger_copies_only_the_current_files(env, capsys):
     assert "files 4 current (wfm_report_version), 3 other upload(s) left out" in capsys.readouterr().out
     upc = env["stage"] / "Zone D/Phase 1/Cycle 2/N_04018_05002_AP"
     names = sorted(p.name for p in upc.rglob("*") if p.is_file())
-    assert names == ["Cracking.shp", "D2 Comparison File.xlsm", "LRMS_DataTemplate.xlsx", "a.jpg"]
+    assert names == ["D2 Comparison File.xlsm", "LRMS_DataTemplate.xlsx", "a.jpg"]          # D3 .shp not copied
     assert (upc / "Deliverable 1 - RAMS Data/LRMS_DataTemplate.xlsx").read_bytes() == b"new"
     m = json.loads((env["stage"] / "_manifests" / f"{SID}.json").read_text())
     assert m["selected_by"] == "wfm_report_version" and len(m["not_current_left_out"]) == 3

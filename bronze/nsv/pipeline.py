@@ -3,7 +3,6 @@ pipeline.py - the steps a deliverable script calls, in order:
 
     files = find_workbooks(run, "d2", WORKBOOKS)            1. which expected workbooks are in the folder
     extract_workbook(run, files, "comparison", WORKBOOKS)   2. per workbook: sheets -> read -> check -> save
-    extract_csv_folder(run, "d3", GROUPS)                   (D3: csv files instead of workbooks)
     extract_everything(run, "d2")                           (settings.EXTRACT_ALL: no config at all)
 
 What happens to each sheet of a workbook (extract_workbook):
@@ -34,7 +33,7 @@ from nsv.excel import ExcelWorkbook
 from nsv.headers import final_names, match_headers
 from nsv.formulas import describe_formulas
 from nsv.log import get_logger
-from nsv.matching import classify_path, identify_names, match_score, name_tags, normalize_name, safe_name
+from nsv.matching import identify_names, match_score, name_tags, normalize_name, safe_name
 from nsv.profiler import profile_table
 
 logger = get_logger("nsv.pipeline")
@@ -110,7 +109,7 @@ def find_workbooks(run, folder, workbooks):
         cfg = workbooks[key]
         scores = sorted(((match_score(n, cfg["file_names"]), n) for n in unexpected), reverse=True)
         closest[key] = f"closest file: '{scores[0][1]}' ({scores[0][0]:.2f})" if scores else "no other Excel file"
-        logger.error(f"[{key}] no workbook found (expected like '{cfg['file_names'][0]}'"
+        (logger.warning if cfg.get("optional") else logger.error)(f"[{key}] no workbook found (expected like '{cfg['file_names'][0]}'"
                      + (f", or a name containing {cfg['file_keywords']}" if cfg.get("file_keywords") else "")
                      + f") - {closest[key]}")
     for name in unexpected:
@@ -120,12 +119,13 @@ def find_workbooks(run, folder, workbooks):
     for key in workbooks:
         variants = [n for n, v in run.workbook_variants.items() if v[0] == key]
         status = "found" if key in found else "split_into_variants" if variants else "missing"
-        run.manifest["workbooks"][key] = {"file": found.get(key), "status": status, "variants": variants,
+        run.manifest["workbooks"][key] = {"file": found.get(key), "status": status, "optional": workbooks[key].get("optional", False), "variants": variants,
                                           "identified_by": how.get(key), "closest": closest.get(key), "sheets": {}}
     run.manifest["unexpected_files"] = unexpected
     run.unmatched_files = {name: paths[name] for name in unexpected}     # -> extract_unmatched_files
 
-    if missing and settings.STOP_IF_WORKBOOK_MISSING:
+    required_missing = [key for key in missing if not workbooks[key].get("optional")]
+    if required_missing and settings.STOP_IF_WORKBOOK_MISSING:
         logger.error(f"[{run.survey.label}] {run.deliverable} NOT extracted: missing workbook(s) {missing} "
                      f"(settings.STOP_IF_WORKBOOK_MISSING = True)")
         return None
@@ -158,7 +158,7 @@ def _find_by_content(key, cfg, step, names, paths, sheet_cache):
             continue
         lacking = [s for s in sheets_wanted
                    if not any(match_score(x, [s], is_file=False) >= settings.FUZZY_THRESHOLD for x in sheets)]
-        if not lacking:
+        if not lacking or (cfg.get("identify_any_sheet") and len(lacking) < len(sheets_wanted)):
             accepted.append(name)
         elif step == "keywords_and_sheets":
             logger.warning(f"[{key}] '{name}' has {cfg['file_keywords']} in its name but not the sheets {lacking} "
@@ -214,7 +214,7 @@ def extract_workbook(run, files, wb_key, workbooks, check_nulls=False):
         logger.info(f"[{wb_key}] several files fit - each is extracted on its own: {entry['variants']}")
         return
     if wb_key not in files:
-        logger.error(f"[{wb_key}] workbook not found - nothing extracted")
+        (logger.warning if config.get("optional") else logger.error)(f"[{wb_key}] workbook not found - nothing extracted")
         return
 
     # ---- open the workbook (from local disk or S3, via settings.INPUT) ----
@@ -453,63 +453,6 @@ def _file_facts(path, data):
     import hashlib
     return {"file": PurePosixPath(path).name, "path": path, "size_bytes": len(data),
             "sha256": hashlib.sha256(data).hexdigest()}
-
-
-# =============================================================================
-# 3. D3: every csv under a folder, any depth
-# =============================================================================
-def extract_csv_folder(run, folder, groups):
-    """
-    Each csv is saved as d3_<group>_<file>.parquet + .csv. The group comes from its folder / file name
-    (groups = {"ca": ["as per ca", "ca"], ...}); no match -> group 'ungrouped'.
-    """
-    import io
-    import pandas as pd
-
-    files = [p for p in settings.INPUT.list_files(folder)
-             if p.lower().endswith(".csv") and not PurePosixPath(p).name.startswith("~$")]
-    logger.info(f"{len(files)} csv file(s) under '{settings.INPUT.describe()}/{folder}'")
-    profiles, schemas, used = {}, {}, set()
-
-    for path in files:
-        relative = PurePosixPath(path).relative_to(folder).as_posix()
-        group = classify_path(relative, groups) or "ungrouped"
-        data = settings.INPUT.read_bytes(path)
-        entry = {"group": group, **_file_facts(path, data)}
-        run.manifest["csv_files"][relative] = entry
-
-        # ---- read as text, exactly as in the file ----
-        try:
-            try:
-                df = pd.read_csv(io.BytesIO(data), dtype=str, keep_default_na=False, encoding="utf-8-sig")
-            except UnicodeDecodeError:
-                df = pd.read_csv(io.BytesIO(data), dtype=str, keep_default_na=False, encoding="latin-1")
-        except Exception as e:
-            logger.error(f"[{relative}] could not read: {e}")
-            entry.update(status="read_error", error=str(e))
-            continue
-        df = df.astype(object).where(df != "", None)
-        matched = match_headers(list(df.columns), [])                  # no schema for csv: just unit-free names
-        names = final_names(matched["columns"])
-        schemas[relative] = {"columns": [{"column": n, **c} for n, c in zip(names, matched["columns"])]}
-        columns = [{"name": n, "vendor_header": c["vendor_header"]} for n, c in zip(names, matched["columns"])]
-        df.columns = names
-        df.insert(0, "source_row", range(2, len(df) + 2))             # line 1 is the header
-
-        # ---- report + profile + save ----
-        entry["empty_check"] = empty_sheet_report(df, relative)
-        profiles[relative] = profile_table(df, columns, header_excel_rows=[1])
-        name = safe_name(PurePosixPath(relative).stem)
-        while (group, name) in used:                                   # same file name in two folders
-            name += "_2"
-        used.add((group, name))
-        entry["outputs"] = run.save_table(df, group, name)
-        entry.update(status="saved", rows=len(df), columns=len(df.columns) - 1)
-        logger.info(f"[{relative}] -> {group}: saved {len(df)} rows -> {run.file_name(group, name)}.parquet + .csv")
-
-    if profiles:
-        run.save_json(schemas, "schema")
-        run.save_json(profiles, "profile")
 
 
 # =============================================================================

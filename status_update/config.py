@@ -86,9 +86,8 @@ ROUGHNESS_TABLES = {"parent": "master_roughness_parent", "ca": "master_roughness
                     "child_10m": "master_roughness_child_10m"}
 RUTTING_TABLES = {"parent": "master_rutting_parent", "ca": "master_rutting_as_per_ca",
                   "child_10m": "master_rutting_child_10m"}
-CRACKING_TABLES = {"ca": "master_cracking_as_per_ca", "child_10m": "master_cracking_10m"}
-POTHOLE_TABLE = "master_pothole"
 RAVELLING_TABLE = "master_ravelling"
+POTHOLE_TABLE = "master_pothole"          # counted in ris_view (breach_flag == 1); not in intermediate_10m_data
 # Silver tables that get defect_reference_id / current_status / final_status, and their
 # udm_defect_reference.defect_collection (ris_kpi RisView.STATUS_TABLES)
 STATUS_TABLES = {
@@ -96,24 +95,23 @@ STATUS_TABLES = {
     RUTTING_TABLES["parent"]: "rutting_parent",
     RAVELLING_TABLE: "ravelling_parent",
     POTHOLE_TABLE: "pothole_child_ca",
-    CRACKING_TABLES["ca"]: "cracking_child_ca",
 }
+# Cracking is excluded from the RIS KPIs (as ris_kpi): not read, no status, not in intermediate.
 # Silver column matched to udm_defect_reference.defect_id, per status table (ris_kpi RisView.STATUS_KEY):
-# roughness / rutting parent -> defect_id, cracking / pothole / ravelling -> the silver row id
+# roughness / rutting parent -> defect_id, ravelling / pothole -> the silver row id
 STATUS_KEY = {
     ROUGHNESS_TABLES["parent"]: "defect_id",
     RUTTING_TABLES["parent"]: "defect_id",
     RAVELLING_TABLE: "id",
     POTHOLE_TABLE: "id",
-    CRACKING_TABLES["ca"]: "id",
 }
 # Silver tables read only for intermediate_10m_data
 INTERMEDIATE_SILVER_TABLES = [ROUGHNESS_TABLES["ca"], ROUGHNESS_TABLES["child_10m"], RUTTING_TABLES["ca"],
-                              RUTTING_TABLES["child_10m"], CRACKING_TABLES["child_10m"]]
+                              RUTTING_TABLES["child_10m"]]
 SILVER_TABLES = list(STATUS_TABLES) + INTERMEDIATE_SILVER_TABLES
 # Silver tables a run may lack completely (ris_kpi config.OPTIONAL_SILVER_TABLES): new-format surveys (deliverables
 # D1-D4) have no ravelling, so with only such surveys there is no master_ravelling file at all -> an empty table
-OPTIONAL_SILVER_TABLES = [RAVELLING_TABLE]
+OPTIONAL_SILVER_TABLES = [RAVELLING_TABLE]          # master_pothole: Silver always writes it (header only if empty)
 # Rows used for the CA values ('As per CA'); 10m rows with this threshold_name only are dropped ('As per IRC')
 CA_THRESHOLD_NAME = "As per CA"
 IRC_ONLY_THRESHOLD = "As per IRC"

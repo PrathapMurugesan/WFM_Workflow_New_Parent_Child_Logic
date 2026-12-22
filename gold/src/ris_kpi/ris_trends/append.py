@@ -78,7 +78,7 @@ def surveys_in(tables):
     return len(keys)
 
 
-def refresh_ris_trends_data(existing, created, run_time=None):
+def refresh_ris_trends_data(existing, created, run_time=None, confirmed_empty=()):
     """existing ris_trends_data with the surveys of `created` replaced by their new rows: a new row that matches a
     saved row (ROW_COLUMNS) keeps its id and created_at (the DB push updates it instead of adding a second row);
     updated_at = this run. Surveys not in `created` stay as they are."""
@@ -87,7 +87,7 @@ def refresh_ris_trends_data(existing, created, run_time=None):
     if existing is None or existing.empty:
         log.info("ris_trends_data: %s rows, file built from scratch", f"{len(created):,}")
         return created.reset_index(drop=True)
-    surveys = set(survey_key(created, SURVEY_COLUMNS))
+    surveys = set(survey_key(created, SURVEY_COLUMNS)) | set(confirmed_empty)
     redo = survey_key(existing, SURVEY_COLUMNS).isin(surveys).to_numpy()
     old = existing[redo]
     if not old.empty and all(c in old.columns for c in ROW_COLUMNS):

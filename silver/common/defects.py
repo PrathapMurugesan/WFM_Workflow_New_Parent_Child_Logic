@@ -17,7 +17,7 @@ import numpy as np
 import pandas as pd
 
 import config
-from common.utils import pick, num, clean_text, standardize_nh, parse_chainage
+from common.utils import pick, num, clean_text, parse_chainage
 
 
 # ── Condition labels (same breakpoints as the old notebook). t = CA threshold from D2; None → no label ──
@@ -75,7 +75,7 @@ def linear_rows(prj, defect):
     st, en = s['start_chainage'].astype(float), s['end_chainage'].astype(float)
     n = pd.DataFrame({
         'row_id': np.arange(1, len(s) + 1), 'lane': s['lane'].values,
-        'nh_number': s['nh_number'].map(standardize_nh).values,
+        'nh_number': prj.nh_number[0],                  # master -> D4 -> D2 (one value for the survey)
         'survey_date': prj.survey_ts,
         'start_chainage': np.minimum(st, en).astype('int64').values,
         'end_chainage': np.maximum(st, en).astype('int64').values,
@@ -320,7 +320,7 @@ def map_crack_images(prj, rows):
 
 
 # ── Potholes ───────────────────────────────────────────────────────────────────
-POTHOLE_COLS = ['start', 'end', 'lane', 'lat', 'lon', 'end_lat', 'end_lon', 'area', 'max_depth', 'severity',
+POTHOLE_COLS = ['start', 'end', 'lane', 'lat', 'lon', 'end_lat', 'end_lon', 'area', 'max_depth', 'avg_depth', 'severity',
                 'image', 'side', 'type', 'datetime', 'source']
 
 
@@ -360,6 +360,9 @@ def _potholes_from_nhai_one(prj):
         'lat': num(d[pick(c, 'latitude')]), 'lon': num(d[pick(c, 'longitude')]),
         'area': num(d[area_c]) if area_c else np.nan,
         'max_depth': num(d[pick(c, 'max', 'depth')]) if pick(c, 'max', 'depth') else np.nan,
+        # 'Average Depth (in mm)' (bronze: 'Average Depth'); 'Avg Depth' also accepted
+        'avg_depth': (num(d[pick(c, 'average', 'depth') or pick(c, 'avg', 'depth')])
+                      if (pick(c, 'average', 'depth') or pick(c, 'avg', 'depth')) else np.nan),
         'severity': clean_text(d[pick(c, 'severity')]) if pick(c, 'severity') else None,
         'image': clean_text(d[pick(c, 'image')]) if pick(c, 'image') else None,
         'side': clean_text(d[pick(c, 'side')]) if pick(c, 'side') else None,

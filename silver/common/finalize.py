@@ -5,7 +5,7 @@ Steps applied to every table after it is built:
        severity       10 m D4 Visual Condition of the row's standard, else calculated; 100 m / 1 km calculated
        rating_ca/irc  10 m D4 Visual Condition, else calculated; 100 m / 1 km calculated (same on both twins)
        road_condition breach_flag only (Poor / Good; NULL when metric_value is blank or there is no D2 threshold)
-     pothole: breach_flag 0 for severity Low / Delamination (config), road_condition Bad / Good from breach_flag only,
+     pothole: breach_flag = is_defect = area >= 0.1 sq m AND max depth >= 100 mm, road_condition Bad / Good from it,
               rating_ca / rating_irc from D4 'Visual Condition - Pothole (CA)' / '(IRC)' (apply_pothole_ratings)
      cracking: severity per row's standard (apply_severity, as rutting), road_condition D4 → breach
                (apply_road_condition), then ratings
@@ -48,6 +48,9 @@ def _d4_sum(d4, field, alias):
 
 
 def build_pci(prj):
+    if not prj.pci_sheet_available:
+        print("  PCI skipped: no usable D4 CRRI PCI sheet")
+        return {g: pd.Series(index=pd.MultiIndex.from_arrays([[], []], names=["lane", "ch"]), dtype=float) for g in (10, 100, 1000)}
     d4 = prj.d4_long
     parts = []
     # cracking: cracking % (max per 10 m) — same rows as master_cracking (defect report → NSV cracks)
@@ -71,7 +74,7 @@ def build_pci(prj):
 
     parts = [p for p in parts if len(p)]
     if not parts:
-        return {g: pd.Series(dtype=float) for g in (10, 100, 1000)}
+        return {g: pd.Series(index=pd.MultiIndex.from_arrays([[], []], names=["lane", "ch"]), dtype=float) for g in (10, 100, 1000)}
     # only the 10 m slots that have at least one real defect value (no full chainage grid → gaps get no PCI)
     df = pd.concat([p[['lane', 'ch']] for p in parts]).drop_duplicates().reset_index(drop=True)
     for p in parts:
@@ -105,7 +108,8 @@ def defect_of(table):
 def apply_pci(df, table, prj):
     g = 1000 if table.endswith('_parent') else 100 if table.endswith('_100m') else 10
     key = pd.MultiIndex.from_arrays([df['lane'], df['start_chainage'].astype('int64') // g * g])
-    df['pci'] = prj.pci_lookup[g].reindex(key).values
+    lookup = prj.pci_lookup[g]
+    df['pci'] = lookup.reindex(key).values if len(lookup) else np.nan
     return df
 
 
@@ -223,8 +227,8 @@ COLUMN_ORDER = [
     'parent_start_chainage', 'parent_end_chainage',
     'start_lat', 'start_long', 'end_lat', 'end_long', 'defect_lat', 'defect_long',
     'metric_name', 'metric_value', 'rutting_avg', 'roughness_bi', 'iri_value', 'ravelling_area', 'ravelling_area_sqm', 'cracking_pct',
-    'area_sqm', 'iri_condition', 'measures', 'nsv',
-    'severity', 'severity_source', 'threshold_name', 'threshold_value', 'breach_flag',
+    'area_sqm', 'max_depth_mm', 'avg_depth_mm', 'iri_condition', 'measures', 'nsv',
+    'severity', 'severity_source', 'threshold_name', 'threshold_value', 'breach_flag', 'is_defect',
     'affected_length', 'affected_length_ca', 'affected_length_irc',
     'road_condition', 'rating_ca', 'rating_ca_source', 'rating_irc', 'rating_irc_source', 'pci',
     'total_children', 'segment_count', 'reporting_interval_m',
@@ -246,7 +250,8 @@ SHEET_FOR_TABLE = {'master_pothole': 'pothole', 'master_cracking': 'cracking',
                       for l in ['parent', 'child_10m', 'child_100m']}}
 EXTRA_COLS = {'affected_length': 'double', 'total_length': 'double', 'affected_length_ca': 'double',
               'affected_length_irc': 'double', 'road_condition': 'text', 'severity_source': 'text',
-              'ravelling_area_sqm': 'double', 'rating_ca_source': 'text', 'rating_irc_source': 'text'}
+              'ravelling_area_sqm': 'double', 'rating_ca_source': 'text', 'rating_irc_source': 'text',
+              'max_depth_mm': 'double', 'avg_depth_mm': 'double', 'is_defect': 'integer'}
 
 
 def _schema_cols(path, sheet):

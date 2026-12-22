@@ -22,7 +22,7 @@ import numpy as np
 import pandas as pd
 
 import config
-from common.utils import standardize_nh, join_image_names
+from common.utils import join_image_names
 from common.defects import crack_condition, cracking_rows, map_crack_images
 from common.segments import common_cols, defect_ids, parent_cols
 from common.project import breach
@@ -140,7 +140,7 @@ def build_level(prj, table, level):
     o = pd.DataFrame({'source_defect_id': [f"cracking_{tag}{q:06d}" for q in seq]})
     o['record_id'] = o['source_defect_id']
     parent_cols(o, prj, s['lane'], st, level)
-    o['nh_number'] = [standardize_nh(a) or b for a, b in zip(s['nh_number'], ctx['nh_number'])]
+    o['nh_number'] = ctx['nh_number'].values          # master -> D4 -> D2 (same rule as every table)
     o['defect_type'] = o['type_of_defect'] = o['defect_type_filter'] = 'Cracking'
     o['category'] = 'LENGTH'
     o['severity'] = cond.values             # placeholder; finalize sets it per row's standard (apply_severity)

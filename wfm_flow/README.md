@@ -26,7 +26,7 @@ zone / phase / cycle / UPC                                             (unzipped
 ## What happens to one survey
 
 1. **Ready?** `wfm_survey_schedule.current_status` is one of `WFM_FINAL_STATUSES` (default `Survey Final Approved`),
-   the survey is active and not deleted, **and** each report of `WFM_REQUIRED_REPORTS` (default D1–D4) has
+   the survey is active and not deleted, **and** each report of `WFM_REQUIRED_REPORTS` (default D2,D4; D1 optional) has
    `wfm_report.current_status = 'REPORT_APPROVED'` (newest row per type; `REPORT_VALIDATED` or a filled
    `approved_at` alone do not count). Otherwise the files may be incomplete or still change, so the survey waits
    (logged as `skip … not_ready - D3: REPORT_SUBMITTED (needs REPORT_APPROVED)`; a final-approved survey with no `wfm_report` row at all is only counted, as `no_reports`). Validation: a
@@ -136,7 +136,7 @@ anywhere takes the default. A key set but empty stays empty (`WFM_STATE_S3=` →
 | `WFM_STATE_S3` | `s3://dhms-new-stgae/DHMS/NSV/Pipeline/wfm_state` | processed log mirror |
 | `WFM_DB_NAME`, `WFM_DB_SCHEMA` | `DB_NAME`, `DB_SCHEMA` | where `wfm_survey_schedule` / `wfm_report` are |
 | `WFM_FINAL_STATUSES` | `Survey Final Approved` | ready statuses (comma separated) |
-| `WFM_REQUIRED_REPORTS` | `D1,D2,D3,D4` | report types that must be `REPORT_APPROVED` (empty = status alone) |
+| `WFM_REQUIRED_REPORTS` | `D2,D4` | report types that must be `REPORT_APPROVED` (empty = status alone) |
 | `WFM_VALIDATION` | `not_failed` | newest validation run: `not_failed` (FAILED / ERRORED waits), `passed` (required), `warn` (shown), `off` |
 | `WFM_FILES_FROM` | `versions` | `versions` = only the current files of `wfm_report_version`; `folder` = every file of the upload folder |
 | `WFM_SOURCE_SYSTEM` | `NSV` | only schedules of this `source_system` |

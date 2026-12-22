@@ -21,7 +21,7 @@ from ris_kpi.ris_trends import db_ids as trends_db_ids
 from ris_kpi.ris_view import db_ids as view_db_ids
 from ris_kpi.ris_trends.categories import build_categories
 from ris_kpi.ris_view.loaders import num
-from ris_kpi.ris_view.intermediate_10m import build_intermediate_10m, ca_only, cracking_10m, line_defect_10m
+from ris_kpi.ris_view.intermediate_10m import build_intermediate_10m, ca_only, line_defect_10m
 from ris_kpi.ris_trends.kpi_metrics import build_kpis, check_pci_sources
 from ris_kpi.ris_view.project_master import filter_project_upcs, load_project_master
 from ris_kpi.ris_view.status import add_status, case_status
@@ -39,9 +39,8 @@ log = logging.getLogger(__name__)
 COUNT_TABLES = {
     "Roughness": config.ROUGHNESS_TABLES["parent"],
     "Rutting": config.RUTTING_TABLES["parent"],
-    "Cracking": config.CRACKING_TABLES["ca"],
-    "Pothole": config.POTHOLE_TABLE,
     "Ravelling": config.RAVELLING_TABLE,
+    "Pothole": config.POTHOLE_TABLE,
 }
 
 
@@ -65,9 +64,9 @@ def _saved_form(status):
 
 def intermediate(status, silver, master_upc_project):
     """intermediate_10m_data (text, as saved) of the surveys."""
-    rough, rut, crack = config.ROUGHNESS_TABLES, config.RUTTING_TABLES, config.CRACKING_TABLES
+    rough, rut = config.ROUGHNESS_TABLES, config.RUTTING_TABLES
     saved = _saved_form(status)
-    tables = {name: saved[name] for name in (rough["parent"], rut["parent"], crack["ca"])}
+    tables = {name: saved[name] for name in (rough["parent"], rut["parent"])}
     for name in config.INTERMEDIATE_SILVER_TABLES:
         tables[name] = silver[name]
     tables = filter_project_upcs(tables, load_project_master(master_upc_project), True)
@@ -75,8 +74,7 @@ def intermediate(status, silver, master_upc_project):
     child = lambda name: ca_only(tables[name], config.IRC_ONLY_THRESHOLD, name)
     rough_10m = line_defect_10m(tables[rough["parent"]], tables[rough["ca"]], child(rough["child_10m"]), "roughness")
     rut_10m = line_defect_10m(tables[rut["parent"]], tables[rut["ca"]], child(rut["child_10m"]), "rutting")
-    crack_10m = cracking_10m(tables[crack["ca"]], child(crack["child_10m"]))
-    return as_text(build_intermediate_10m(rough_10m, rut_10m, crack_10m)
+    return as_text(build_intermediate_10m(rough_10m, rut_10m)
                    .rename(columns={"detected_on": "defect_detected_on"}))
 
 

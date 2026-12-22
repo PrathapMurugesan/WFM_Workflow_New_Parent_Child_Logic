@@ -8,7 +8,7 @@ For every survey given (--only "UPC P2C1", repeatable, or --list csv with upc, p
                    ..._master_pothole_000005 -> ..._master_pothole_100005), parent_id = new id.
                    The old rows keep their ids (DHMS references stay pointing at deactivated rows);
                    DHMS creates references for the new ids itself.
-  DHMS: udm_defect_reference (collection + id of every deactivated row) + its dlm_defect_case -> is_deleted.
+  DHMS: udm_defect_reference (defect_id = id of every deactivated row) + its dlm_defect_case -> is_deleted.
 Rows of a survey = id starting with <UPC>_P<p>[_]C<c> (any stretch), as tools/disable_surveys.py.
 
 Dry run (default, read only): per survey cracking rows, potholes (total / pass / fail, blank area or depth), refs, cases.
@@ -134,10 +134,14 @@ def main():
             d = pd.read_sql(text(f"SELECT pre, count(*) AS n FROM rx_{ids[t]} GROUP BY 1"), c)
             C.append(d.set_index("pre").n.rename(t))
         # DHMS references of every row that gets deactivated (collection + id)
-        c.execute(text("CREATE TEMP TABLE dr (ref_id uuid, pre text) ON COMMIT DROP"))
+        # matched on defect_id only: DHMS uses its own collection names (pothole_child_ca, cracking_child_ca ...),
+        # the DLM ids are unique across tables (they carry the table name)
+        c.execute(text("CREATE TEMP TABLE dr (ref_id uuid, pre text, coll text) ON COMMIT DROP"))
         for t in CRACK + [POT]:
-            c.execute(text(f"INSERT INTO dr SELECT r.id, x.pre FROM rx_{ids[t]} x JOIN {sch}.udm_defect_reference r "
-                           f"ON r.defect_collection = :t AND r.defect_id = x.rid WHERE NOT r.is_deleted"), {"t": t})
+            c.execute(text(f"INSERT INTO dr SELECT r.id, x.pre, r.defect_collection FROM rx_{ids[t]} x "
+                           f"JOIN {sch}.udm_defect_reference r ON r.defect_id = x.rid WHERE NOT r.is_deleted"))
+        print("   DHMS refs by collection: " + ", ".join(f"{r.coll} {r.n:,}" for r in pd.read_sql(
+            text("SELECT coll, count(*) AS n FROM dr GROUP BY 1 ORDER BY 1"), c).itertuples()), flush=True)
         c.execute(text("CREATE INDEX ON dr (ref_id)")); c.execute(text("ANALYZE dr"))
         R = pd.read_sql(text(f"SELECT dr.pre, count(*) AS refs, count(cs.id) FILTER (WHERE NOT cs.is_deleted) AS cases "
                              f"FROM dr LEFT JOIN {sch}.dlm_defect_case cs ON cs.defect_reference_id = dr.ref_id GROUP BY 1"), c)

@@ -9,7 +9,8 @@ nsv.max_depth_mm (else measures). Kept rows K (~280). Prod ids = silver ids.
   3. K rows deactivated by the refresh_all run (deleted_at = --refresh-stamp) -> active again, with the silver
      area_sqm / nsv (area_sqm + max_depth_mm) / measures and breach_flag = 1. Rows deleted EARLIER (disabled surveys)
      and silver ids not in prod are NOT touched (listed).
-  4. their DHMS udm_defect_reference + dlm_defect_case deactivated by that run -> active again
+  4. their DHMS udm_defect_reference + dlm_defect_case deactivated by that run -> active again (usually none: a DHMS
+     sync job keeps the refs in step with the DLM rows by updated_at, so every changed row gets updated_at = now())
 Every other NSV pothole stays is_deleted. Stops when another session is updating cracking / DHMS refs.
 
   python tools/pothole_keep_defects.py            # dry run: counts + lists, nothing written
@@ -199,9 +200,10 @@ def main():
         s3.put_object(Bucket=BUCKET, Key=f"{bk}/keep_ids.csv", Body=k.drop(columns=["nsv", "measures"]).to_csv(index=False).encode())
         print(f"\nbackup {len(d):,} rows -> s3://{BUCKET}/{bk}/", flush=True)
 
-        dl = ", deleted_at = CAST(%s AS timestamptz)" if "deleted_at" in T else ""
+        # updated_at too: the DHMS sync picks up changed DLM rows by updated_at (it made / deleted the refs on its own)
+        dl = (", deleted_at = CAST(%s AS timestamptz)" if "deleted_at" in T else "") + (", updated_at = now()" if "updated_at" in T else "")
         cur.execute(f"UPDATE {sch}.master_pothole t SET is_deleted = true{dl} FROM ri WHERE t.id = ri.id",
-                    (stamp,) if dl else None)
+                    (stamp,) if "deleted_at" in T else None)
         if cur.rowcount != n_ri:
             raise SystemExit(f"STOP: re-inserted rows deactivated {cur.rowcount} != {n_ri} -> ROLLBACK")
         n1 = cur.rowcount

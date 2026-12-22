@@ -97,6 +97,14 @@ def find_raw_d4(s, u, override=None):
                     if not re.search(rf"cycle={s['cycle']}/$", c, re.I):
                         continue
                     roots += [f for f in subdirs(c) if all(n in f.rsplit("/", 2)[-2] for n in nums)]
+        if not roots:                                # any zone / phase / cycle (folder labelled differently)
+            for z in subdirs("DHMS/NSV/Bronze/"):
+                for p in subdirs(z):
+                    for c in subdirs(p):
+                        hit = [f for f in subdirs(c) if all(n in f.rsplit("/", 2)[-2] for n in nums)]
+                        if hit:
+                            print(f"  UPC numbers found under another zone/phase/cycle: {hit}")
+                        roots += hit
     print(f"  bronze folders tried: {roots or 'none with ' + '+'.join(nums)}")
     cand = []
     for r in roots:

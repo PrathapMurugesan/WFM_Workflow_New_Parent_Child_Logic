@@ -72,3 +72,36 @@ FROM public.master_upc_project m
 JOIN public.geometry_parent gp ON upper(regexp_replace(gp.upc, '[^A-Za-z0-9]', '', 'g')) = upper(regexp_replace(m.upc, '[^A-Za-z0-9]', '', 'g'))
 WHERE m.chainage_from_km IS NULL
 ORDER BY m.upc LIMIT 20;
+
+\echo '== 9. ACTIVE master, one row per UPC: start chainage missing - how many, how many look like start = 0 stored as NULL, how many have our geometry'
+CREATE TEMP TABLE am AS
+SELECT DISTINCT ON (u) upc, u, chainage_from_km, chainage_to_km, length_km
+FROM (SELECT m.*, upper(regexp_replace(m.upc, '[^A-Za-z0-9]', '', 'g')) AS u FROM public.master_upc_project m
+      WHERE (to_jsonb(m)->>'is_active') IN ('true', 't')) x
+ORDER BY u, chainage_from_km NULLS LAST;
+CREATE TEMP TABLE gp AS
+SELECT upper(regexp_replace(upc, '[^A-Za-z0-9]', '', 'g')) AS u, min(start_chainage) AS s_m, max(end_chainage) AS e_m
+FROM public.geometry_parent GROUP BY 1;
+SELECT count(*) AS active_upcs,
+       count(*) FILTER (WHERE chainage_from_km IS NULL) AS from_km_null,
+       count(*) FILTER (WHERE chainage_from_km IS NULL AND chainage_to_km IS NOT NULL
+                        AND abs(chainage_to_km - length_km) <= 0.05) AS null_but_to_equals_length_so_start_0,
+       count(*) FILTER (WHERE chainage_from_km IS NULL AND chainage_to_km IS NULL) AS from_and_to_null,
+       count(*) FILTER (WHERE chainage_from_km IS NULL AND gp.u IS NOT NULL) AS from_null_with_geometry,
+       count(*) FILTER (WHERE chainage_from_km IS NULL AND gp.u IS NULL) AS from_null_no_geometry
+FROM am LEFT JOIN gp USING (u);
+
+\echo '== 10. the start_chainage = 0 geometry parents: is 0 real (child rows also start at 0) or wrong?'
+SELECT count(*) AS zero_parents,
+       count(*) FILTER (WHERE c.min_start = 0) AS child_starts_at_0,
+       count(*) FILTER (WHERE c.min_start > 0) AS child_starts_later,
+       count(*) FILTER (WHERE c.min_start < 0) AS child_negative
+FROM public.geometry_parent p
+JOIN (SELECT parent_id, min(start_chainage) AS min_start FROM public.geometry_child
+      WHERE parent_id IN (SELECT id FROM public.geometry_parent WHERE start_chainage = 0) GROUP BY parent_id) c
+  ON c.parent_id = p.id
+WHERE p.start_chainage = 0;
+
+\echo '== 11. proposal (NOT applied): active master UPCs without chainage_from_km that have our geometry -> /tmp/chainage_from_km_proposal.csv'
+\copy (SELECT am.upc, am.chainage_from_km, am.chainage_to_km, am.length_km, round((gp.s_m / 1000.0)::numeric, 3) AS geom_start_km, round((gp.e_m / 1000.0)::numeric, 3) AS geom_end_km, round(((gp.e_m - gp.s_m) / 1000.0)::numeric, 3) AS geom_length_km, round(((gp.e_m - gp.s_m) / 1000.0)::numeric - am.length_km, 3) AS length_diff_km, CASE WHEN am.chainage_to_km IS NOT NULL AND abs(am.chainage_to_km - am.length_km) <= 0.05 THEN 'to = length -> start 0' WHEN abs(((gp.e_m - gp.s_m) / 1000.0)::numeric - am.length_km) <= 1 THEN 'geometry length ~ master length' ELSE 'CHECK: geometry length differs' END AS note FROM am JOIN gp USING (u) WHERE am.chainage_from_km IS NULL ORDER BY am.upc) TO '/tmp/chainage_from_km_proposal.csv' WITH CSV HEADER
+\echo 'written /tmp/chainage_from_km_proposal.csv'

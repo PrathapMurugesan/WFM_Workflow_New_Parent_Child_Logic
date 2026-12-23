@@ -48,17 +48,27 @@ FROM null_parent GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 30;
 \echo '== 5. 20 sample NULL-start parents'
 SELECT id, upc, source_system, lanes, total_records, created_at FROM null_parent ORDER BY upc LIMIT 20;
 
-\echo '== 6. master_upc_project: UPCs with no start chainage in the master itself (any start/chainage column)'
+\echo '== 6. master_upc_project: start chainage (chainage_from_km) / end (chainage_to_km) filled or not'
 SELECT count(*) AS master_rows,
-       count(*) FILTER (WHERE coalesce(to_jsonb(m)->>'start_chainage', to_jsonb(m)->>'start_chainage_km',
-                                       to_jsonb(m)->>'start_km') IS NULL) AS master_without_start,
+       count(*) FILTER (WHERE chainage_from_km IS NULL) AS from_km_null,
+       count(*) FILTER (WHERE chainage_from_km = 0)     AS from_km_zero,
+       count(*) FILTER (WHERE chainage_to_km IS NULL)   AS to_km_null,
+       count(*) FILTER (WHERE chainage_from_km IS NULL AND chainage_to_km IS NULL) AS both_null,
        count(*) FILTER (WHERE (to_jsonb(m)->>'is_active') IN ('true', 't')) AS active
 FROM public.master_upc_project m;
 
-\echo '== 7. master UPCs with NO geometry_parent row at all vs with one (active master rows)'
-SELECT CASE WHEN g.upc IS NULL THEN 'no geometry_parent' ELSE 'has geometry_parent' END AS geometry,
+\echo '== 7. master UPCs (slash form) vs geometry_parent UPCs (underscore form, normalised): with / without geometry, start chainage in master'
+SELECT CASE WHEN g.u IS NULL THEN 'no geometry_parent' ELSE 'has geometry_parent' END AS geometry,
+       CASE WHEN m.chainage_from_km IS NULL THEN 'master from_km NULL' ELSE 'master from_km filled' END AS master_start,
        count(*) AS master_upcs
-FROM (SELECT DISTINCT upc FROM public.master_upc_project
-      WHERE coalesce(to_jsonb(master_upc_project)->>'is_active', 'true') IN ('true', 't')) m
-LEFT JOIN (SELECT DISTINCT to_jsonb(geometry_parent)->>'upc' AS upc FROM public.geometry_parent) g ON g.upc = m.upc
-GROUP BY 1;
+FROM (SELECT DISTINCT upc, upper(regexp_replace(upc, '[^A-Za-z0-9]', '', 'g')) AS u, chainage_from_km
+      FROM public.master_upc_project) m
+LEFT JOIN (SELECT DISTINCT upper(regexp_replace(upc, '[^A-Za-z0-9]', '', 'g')) AS u FROM public.geometry_parent) g ON g.u = m.u
+GROUP BY 1, 2 ORDER BY 1, 2;
+
+\echo '== 8. 20 sample master UPCs WITH geometry but NO chainage_from_km (could be filled from geometry_parent)'
+SELECT m.upc, m.chainage_from_km, m.chainage_to_km, m.length_km, gp.start_chainage AS geom_start_m, gp.end_chainage AS geom_end_m
+FROM public.master_upc_project m
+JOIN public.geometry_parent gp ON upper(regexp_replace(gp.upc, '[^A-Za-z0-9]', '', 'g')) = upper(regexp_replace(m.upc, '[^A-Za-z0-9]', '', 'g'))
+WHERE m.chainage_from_km IS NULL
+ORDER BY m.upc LIMIT 20;

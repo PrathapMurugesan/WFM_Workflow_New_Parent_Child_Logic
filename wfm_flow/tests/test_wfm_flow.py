@@ -23,7 +23,8 @@ UPC = "N/04018/05002/AP"
 def schedule(sid=SID, status="Survey Final Approved", updated="2026-11-20T10:00:00", reports=None, validation=None):
     reports = {t: "REPORT_APPROVED" for t in ("D1", "D2", "D3", "D4")} if reports is None else reports
     return {"schedule": {"id": sid, "upc": UPC, "_zone_code": "D", "survey_phase": 1, "survey_cycle": "Cycle 2",
-                         "current_status": status, "updated_at": updated, "project_name": "test"},
+                         "current_status": status, "updated_at": updated, "project_name": "test",
+                         "scheduled_date": "2026-11-18", "actual_survey_end_date": "2026-01-01"},
             "reports": [{"report_type": t, "current_status": s, "updated_at": updated} for t, s in reports.items()],
             "validation": validation}
 
@@ -63,7 +64,8 @@ FAKE_RUN = textwrap.dedent("""
     rec = Path(os.environ["FAKE_RUN_RECORD"])
     calls = json.loads(rec.read_text()) if rec.exists() else []
     calls.append({"argv": sys.argv[1:], "raw": os.environ.get("RAW_S3_ROOT"),
-                  "survey_id": os.environ.get("SURVEY_ID_OVERRIDE")})
+                  "survey_id": os.environ.get("SURVEY_ID_OVERRIDE"), "gold_root": os.environ.get("GOLD_SURVEY_ROOT"),
+                  "end": os.environ.get("NSV_SURVEY_END_DATE")})
     rec.write_text(json.dumps(calls))
     sys.exit(code)
 """)
@@ -136,6 +138,9 @@ def test_trigger_runs_new_survey_once(env):
     assert calls[0]["raw"].rstrip("/") == str(env["stage"]).replace("\\", "/").rstrip("/") or \
         calls[0]["raw"].rstrip("/") == str(env["stage"]).rstrip("/")
     assert {c["survey_id"] for c in calls} == {f"{UPC}|1|2={SID}"}     # gold takes the trigger's survey id
+    # gold / push_gold of the survey in its own folder under WFM_GOLD_SURVEY_ROOT (default Gold/Pipline_survey)
+    assert {c["gold_root"] for c in calls} == {"s3://dhms-new-stgae/DHMS/NSV/Gold/Pipline_survey"}
+    assert {c["end"] for c in calls} == {"2026-11-18"}     # end date = wfm_survey_schedule.scheduled_date only
     s = env["state"]()[SID]
     assert s["status"] == "ok" and s["upc"] == UPC and s["run_log"]
     assert t.main([]) == 0                       # processed: not again
@@ -446,3 +451,12 @@ def test_staleness_matches_real_wfm_slot_names():
         "stale (D4 DEFECT_REPORT_DHMS v1 validated, v2 current) (5 of 6 validated slots compared)"
     entries[3]["version_no"] = 2
     assert validation_staleness(verdict(), files) == "current (5 of 6 validated slots compared)"
+
+
+def test_survey_end_date_is_scheduled_date():
+    from wfm_flow.metadata import survey_details
+    d = survey_details({"id": "x", "upc": "N/1/1/XX", "survey_phase": 1, "survey_cycle": 2,
+                        "scheduled_date": "2026-11-18", "actual_survey_end_date": "2026-01-01",
+                        "actual_end_date": "2026-01-02"})
+    assert d["survey_end_date"] == "2026-11-18"
+    assert survey_details({"id": "y", "actual_survey_end_date": "2026-01-01"})["survey_end_date"] is None

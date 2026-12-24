@@ -3,7 +3,7 @@
     python -m status_update                          both sources (STATUS_SOURCES): compare the two newest DB pulls,
                                                      rebuild the changed surveys, write <gold>/status_update/, push wfm
     python -m status_update --dry-run                everything calculated and checked against the DB, nothing written
-    python -m status_update --source wfm             one source only (wfm = Gold/Latest, nsv = Gold/Latest_v2)
+    python -m status_update --source wfm             one source only (wfm = Gold/Pipline_survey, nsv = Gold/Processed_surveys)
     python -m status_update --no-push                S3 only, no DB push / no gold write-back
     python -m status_update --latest-date 2026-11-26 --previous-date 2026-11-24     compare these two pulls
     python -m status_update --db dhms_staging        the database of the push (default DB_NAME of .env)

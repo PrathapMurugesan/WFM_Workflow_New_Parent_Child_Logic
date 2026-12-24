@@ -11,9 +11,9 @@ our gold modules instead of its own copy, so the two can't drift apart.
 ## Where it fits
 
 ```
-00:30 IST  wfm_flow.trigger (cron)   WFM surveys: bronze -> silver -> gold (Gold/Latest) -> push_silver, push_gold
-           upc_flow (by hand)        NSV downloads: bronze -> silver -> gold (Gold/Latest_v2), never pushed
-daily      DB export                 DIC_Staging/year=/month=/day=/ (udm_defect_reference, dlm_defect_case, ...)
+00:30 IST  wfm_flow.trigger (cron)   WFM surveys: bronze -> silver -> gold (Gold/Pipline_survey/<survey>/) -> push_silver, push_gold
+           upc_flow (by hand)        NSV downloads: bronze -> silver -> gold (Gold/Processed_surveys/<survey>/), never pushed
+daily      DB export                 DIC/PROD/year=/month=/day=/ (udm_defect_reference, dlm_defect_case, ...)
 02:00 IST  python -m status_update   both sources, below (waits for the trigger if it is still running)
 ```
 
@@ -21,10 +21,10 @@ daily      DB export                 DIC_Staging/year=/month=/day=/ (udm_defect_
 
 | Source | Gold it checks | Output (overwritten every run) | DB |
 |---|---|---|---|
-| `wfm` | `Gold/Latest` (WFM surveys) | `Gold/Latest/status_update/` | pushed, then written back into `Gold/Latest` |
-| `nsv` | `Gold/Latest_v2` (NSV downloads) | `Gold/Latest_v2/status_update/` | never pushed (survey_id placeholders on, as upc_flow) |
+| `wfm` | `Gold/Pipline_survey/Zone=/Phase=/Cycle=/UPC=/Latest/` (WFM surveys, one folder each) | `Gold/Pipline_survey/status_update/` | pushed, then written back into each survey's own `Latest/` + newest dated copy |
+| `nsv` | `Gold/Processed_surveys/Zone=/Phase=/Cycle=/UPC=/` (NSV downloads, one folder each) | `Gold/Processed_surveys/status_update/` | never pushed (survey_id placeholders on, as upc_flow) |
 
-1. **DB pulls.** It takes the newest `DIC_Staging/year=/month=/day=` folder that has both `udm_defect_reference`
+1. **DB pulls.** It takes the newest `DIC/PROD/year=/month=/day=` folder that has both `udm_defect_reference`
    and `dlm_defect_case`, and the newest earlier folder that has both.
 2. **Changed UPCs.** A UPC counts as changed when either table has a new row, a removed row, or a changed status
    (`defect_status`; `current_status` or `defect_reference_id`).
@@ -40,7 +40,7 @@ daily      DB export                 DIC_Staging/year=/month=/day=/ (udm_defect_
      survey_source_id) that no rebuilt row matches, for example the old "open" row or a duplicate.
    - **Checks first:** push_gold's type, NOT NULL and foreign-key checks run before anything is written. Any problem
      means nothing is written.
-6. **Write-back (`wfm` only).** In `Gold/Latest/` and the newest dated copy, the rows of the pushed surveys are
+6. **Write-back (`wfm` only).** In each pushed survey's own `Latest/` (`Gold/Pipline_survey/<survey>/Latest/`) and the newest dated copy, the rows of the pushed surveys are
    replaced by the pushed rows, which carry their DB ids. The next gold run and push_gold then start from what the DB
    has.
 
@@ -68,8 +68,8 @@ The exit code is 0 when done, including when nothing changed, and 1 when a sourc
 |---|---|---|
 | `STATUS_SOURCES` | `wfm,nsv` | sources that run |
 | `STATUS_PUSH` | `wfm` | sources whose result goes to the DB (empty = none) |
-| `STATUS_WFM_GOLD_DIR` | `<S3_GOLD_OUTPUT_DIR>/Latest` | gold of the WFM surveys |
-| `STATUS_NSV_GOLD_DIR` | `UPC_FLOW_GOLD_DIR`, else `<S3_GOLD_OUTPUT_DIR>/Latest_v2` | gold of the NSV downloads surveys |
+| `STATUS_WFM_GOLD_DIR` | `WFM_GOLD_SURVEY_ROOT`, else `s3://dhms-new-stgae/DHMS/NSV/Gold/Pipline_survey` | gold of the WFM surveys (one folder per survey) |
+| `STATUS_NSV_GOLD_DIR` | `UPC_FLOW_GOLD_ROOT`, else `s3://dhms-new-stgae/DHMS/NSV/Gold/Processed_surveys` | gold of the NSV downloads surveys (one folder per survey) |
 | `STATUS_DIC_ROOT` | `S3_DB_TABLES_DIR` without `/Latest` | DB export with the dated pulls |
 | `STATUS_SILVER_ROOT` | `S3_SILVER_INPUT_DIR` | silver |
 | `STATUS_SILVER_SUBFOLDER` | `dlm_kpi_new` | folder inside the UPC folder |

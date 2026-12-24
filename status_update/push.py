@@ -173,7 +173,8 @@ def push(tables, dry_run=False, db_name=None):
 
 def gold_files(gold_dir, name):
     """The gold files of a source that hold <name>: <gold_dir>/<name>.csv and, when gold_dir is a .../Latest folder,
-    the newest dated copy next to it (year=/month=/day=), as `ris-kpi sync-db-ids` updates them."""
+    the newest dated copy next to it (year=/month=/day=), as `ris-kpi sync-db-ids` updates them. A root of one gold
+    folder per survey: those files of every survey folder (surveys.gold_locations)."""
     from ris_kpi.common.io import exists
     text = str(gold_dir).replace("\\", "/").rstrip("/")
     if text.endswith("/Latest"):
@@ -181,19 +182,44 @@ def gold_files(gold_dir, name):
         root = text[: -len("/Latest")] if text.startswith("s3://") else Path(gold_dir).parent
         return run_data_locations(root, name)
     location = f"{text}/{name}.csv" if text.startswith("s3://") else Path(gold_dir) / f"{name}.csv"
-    return [location] if exists(location) else []
+    if exists(location):
+        return [location]
+    from status_update.surveys import gold_locations
+    out = []
+    for loc in gold_locations(gold_dir, name):                    # per-survey root
+        parent = str(loc).replace("\\", "/").rsplit("/", 1)[0]
+        out += gold_files(parent if str(loc).startswith("s3://") else Path(loc).parent, name) \
+            if parent.endswith("/Latest") else [loc]
+    return out
+
+
+def _single_file(gold_dir):
+    """True when gold_dir holds the tables itself (not a root of one folder per survey)."""
+    from ris_kpi.common.io import exists
+    text = str(gold_dir).replace("\\", "/").rstrip("/")
+    return any(exists(f"{text}/{n}.csv" if text.startswith("s3://") else Path(gold_dir) / f"{n}.csv")
+               for n in config.RIS_INPUT_TABLES)
 
 
 def write_back(gold_dir, pushed):
     """In every gold file of the pushed tables: rows of the pushed surveys replaced by the pushed rows."""
     from ris_kpi.common import storage as gold_storage
     from ris_kpi.tools.db_ids_sync import write_text
+    files_per_survey = not str(gold_dir).replace("\\", "/").rstrip("/").endswith("/Latest") and \
+        not _single_file(gold_dir)
     for out_name, rows in pushed.items():
         triples = scope_triples(rows)
         for location in gold_files(gold_dir, out_name):
             saved = gold_storage.read_text(location, empty_as_null=False)
             drop = in_scope(saved, triples)
-            new = rows.reindex(columns=saved.columns).astype("string").fillna("")
+            if files_per_survey:                      # a survey's own file: only its rows go back into it
+                if not drop.any():
+                    continue
+                mine = in_scope(rows.reset_index(drop=True), scope_triples(saved))
+                new = rows.reset_index(drop=True)[mine.to_numpy()]
+            else:
+                new = rows
+            new = new.reindex(columns=saved.columns).astype("string").fillna("")
             extra = sorted(set(rows.columns) - set(saved.columns))
             out = pd.concat([saved[~drop], new], ignore_index=True)
             write_text(out, location)

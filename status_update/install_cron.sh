@@ -10,7 +10,7 @@
 #           >> logs/status_update_<date>.log
 # flock on the WFM trigger's lock: when the 00:30 trigger is still running, the status update waits for it (up to
 # 4 h) instead of running at the same time - the trigger's gold / push_gold and this job write the same tables.
-# Pick a time after the daily DB export (DIC_Staging/year=/month=/day=) of the day.
+# Pick a time after the daily DB export (DIC/PROD/year=/month=/day=) of the day.
 # ─────────────────────────────────────────────────────────────────────────────
 set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

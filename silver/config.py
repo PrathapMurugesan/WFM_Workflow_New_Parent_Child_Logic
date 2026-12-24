@@ -16,7 +16,7 @@ OUTPUT_ROOT     = r"D:\NSV\New_Structure_Data\New_Structure_Output"
 
 # Project master (DIC staging export, one row per UPC with the platform UUIDs): the newest 'master_upc_project*.csv'
 # in this code folder, else env NSV_MASTER_PROJECT, else none. --master-project overrides it.
-#   S3: s3://dhms-new-stgae/NSV/DHMS/DIC_Staging/Latest/master_upc_project.csv (run_silver_s3.sh downloads it)
+#   S3: s3://dhms-new-stgae/DHMS/DIC/PROD/Latest/master_upc_project.csv (run_silver_s3.sh downloads it)
 _MASTERS = sorted(_glob.glob(_os.path.join(_os.path.dirname(_os.path.abspath(__file__)), 'master_upc_project*.csv')),
                   key=_os.path.getmtime)
 MASTER_PROJECT_PATH = _MASTERS[-1] if _MASTERS else _os.environ.get('NSV_MASTER_PROJECT', '')

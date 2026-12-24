@@ -132,17 +132,19 @@ def test_ris_surveys_normalised_and_matched(fake_s3):
 
 def test_settings_from_env(monkeypatch, tmp_path):
     for key in list(config.DEFAULTS) + ["S3_GOLD_OUTPUT_DIR", "UPC_FLOW_GOLD_DIR", "S3_DB_TABLES_DIR",
+                                        "WFM_GOLD_SURVEY_ROOT", "UPC_FLOW_GOLD_ROOT",
                                         "S3_SILVER_INPUT_DIR", "STATUS_WFM_GOLD_DIR", "STATUS_NSV_GOLD_DIR"]:
         monkeypatch.delenv(key, raising=False)
     env = tmp_path / ".env"
     env.write_text("S3_GOLD_OUTPUT_DIR=s3://x/Gold/\nS3_DB_TABLES_DIR=s3://x/DIC_Staging/Latest\n"
                    "STATUS_SILVER_SUBFOLDER=\nSURVEY_ID_FALLBACK=no\n")
     wfm = Settings.from_env(env, source="wfm")
-    assert wfm.ris_input_dir == "s3://x/Gold/Latest" and wfm.output_dir == "s3://x/Gold/Latest/status_update"
+    assert wfm.ris_input_dir == config.WFM_GOLD_ROOT and wfm.output_dir == f"{config.WFM_GOLD_ROOT}/status_update"
     assert wfm.dic_root == "s3://x/DIC_Staging" and wfm.silver_subfolder == "" and wfm.survey_id_fallback is False
     assert wfm.push is True and wfm.survey_id_placeholder is False and wfm.drop_rows_without_ids is True
     nsv = Settings.from_env(env, source="nsv")
-    assert nsv.ris_input_dir == "s3://x/Gold/Latest_v2" and nsv.output_dir == "s3://x/Gold/Latest_v2/status_update"
+    assert nsv.ris_input_dir == config.NSV_GOLD_ROOT and nsv.output_dir == f"{config.NSV_GOLD_ROOT}/status_update"
+    assert config.WFM_GOLD_ROOT.endswith("/Gold/Pipline_survey") and config.NSV_GOLD_ROOT.endswith("/Gold/Processed_surveys")
     assert nsv.push is False and nsv.survey_id_placeholder is True
     monkeypatch.setenv("STATUS_NSV_GOLD_DIR", "local_ris")
     assert Settings.from_env(env, source="nsv").ris_input_dir == config.ROOT_DIR / "local_ris"

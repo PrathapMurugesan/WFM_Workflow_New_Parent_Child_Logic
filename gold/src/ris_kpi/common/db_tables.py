@@ -1,12 +1,12 @@
 """DB tables exported from the DHMS database by a separate job, read on every run from DB_TABLES_DIR (config.py).
 Nothing is kept locally.
 
-    S3     <DB_TABLES_DIR>/<table>.csv|.parquet  (DHMS/DIC_Staging/Latest: always the latest export)
+    S3     <DB_TABLES_DIR>/<table>.csv|.parquet  (DHMS/DIC/PROD/Latest: always the latest export)
     local  <DB_TABLES_DIR>/<table>.csv|.parquet, or else the newest dated snapshot
            <DB_TABLES_DIR>/<table>/<YYYY>/<MM>/<DD>/<table>.csv|.parquet (raw_db_tables layout of the DB pull)
 
 Used tables: dlm_defect_case / udm_defect_reference (defect statuses, RIS view step 1), master_upc_project (UPC
-filter, UPC lengths, upc_id), master_survey_system / survey_data_map / master_defect_type (DB id columns).
+filter, UPC lengths, upc_id), master_survey_system / wfm_survey_schedule (survey_id) / master_defect_type (DB id columns).
 """
 import logging
 from datetime import date
@@ -27,7 +27,7 @@ REQUIRED_COLUMNS = {
     "master_survey_system": ["id", "system_code"],
     "survey_data_map": ["survey_schedule_id", "upc", "phase", "cycle"],
     "master_defect_type": ["id", "survey_system", "asset_type", "defect_name"],
-    "wfm_survey_schedule": ["id", "upc", "current_status"],   # SURVEY_ID_FALLBACK only
+    "wfm_survey_schedule": ["id", "upc", "survey_phase", "survey_cycle", "current_status"],   # survey_id
 }
 SNAPSHOT_SUFFIXES = (".csv", ".parquet")
 

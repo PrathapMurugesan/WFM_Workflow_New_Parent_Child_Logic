@@ -15,10 +15,14 @@ default below. Every location is an S3 URI (EC2 runs) or a local folder (testing
 
 Sources: the gold folders whose surveys are checked, each with its own output folder <gold folder>/status_update:
 
-    wfm   STATUS_WFM_GOLD_DIR  default <S3_GOLD_OUTPUT_DIR>/Latest      surveys of the WFM cron (wfm_flow), pushed to
-                                                                        the DB by push_gold -> the result is pushed too
-    nsv   STATUS_NSV_GOLD_DIR  default UPC_FLOW_GOLD_DIR, else          surveys of the NSV downloads (upc_flow), never
-                               <S3_GOLD_OUTPUT_DIR>/Latest_v2           pushed -> S3 only; survey_id placeholders on
+    wfm   STATUS_WFM_GOLD_DIR  default WFM_GOLD_SURVEY_ROOT, else          surveys of the WFM cron (wfm_flow), pushed
+                               s3://dhms-new-stgae/DHMS/NSV/Gold/Pipline_survey   to the DB by push_gold -> the result
+                                                                           is pushed too
+    nsv   STATUS_NSV_GOLD_DIR  default UPC_FLOW_GOLD_ROOT, else            surveys of the NSV downloads (upc_flow),
+                               s3://dhms-new-stgae/DHMS/NSV/Gold/Processed_surveys   never pushed -> S3 only
+    A gold folder is either one folder with ris_view_data.csv / ris_trends_data.csv, or a root of one folder per
+    survey (<root>/Zone=<z>/Phase=<p>/Cycle=<c>/UPC=<upc>/[Latest/]<table>.csv): every survey folder is read
+    (surveys.gold_locations) and the write-back goes to each survey's own files.
     STATUS_SOURCES  sources that run (default wfm,nsv)     STATUS_PUSH  sources whose result goes to the DB (default wfm)
 
 AWS credentials are not set here: boto3 finds them itself (the EC2 instance role, or `aws configure` locally).
@@ -30,9 +34,12 @@ from pathlib import Path
 ROOT_DIR = Path(__file__).resolve().parents[1]
 ENV_FILE = ROOT_DIR / ".env"
 GOLD_DEFAULT = "s3://dhms-new-stgae/DHMS/NSV/Gold"
+# the gold of each survey is in its own folder <root>/Zone=/Phase=/Cycle=/UPC=/ (WFM: + Latest/ inside)
+WFM_GOLD_ROOT = "s3://dhms-new-stgae/DHMS/NSV/Gold/Pipline_survey"
+NSV_GOLD_ROOT = "s3://dhms-new-stgae/DHMS/NSV/Gold/Processed_surveys"
 
 DEFAULTS = {
-    "STATUS_DIC_ROOT": "s3://dhms-new-stgae/NSV/DHMS/DIC_Staging",
+    "STATUS_DIC_ROOT": "s3://dhms-new-stgae/DHMS/DIC/PROD",
     "STATUS_SILVER_ROOT": "s3://dhms-new-stgae/DHMS/NSV/Silver",
     "STATUS_SILVER_SUBFOLDER": "dlm_kpi_new",
     "DROP_ROWS_WITHOUT_IDS": "True",
@@ -52,10 +59,10 @@ def _env(key):
 def default_location(key):
     """Default of a location key, from the gold run's own keys when they are set."""
     gold = _env("S3_GOLD_OUTPUT_DIR").rstrip("/") or GOLD_DEFAULT
-    if key == "STATUS_WFM_GOLD_DIR":
-        return f"{gold}/Latest"
-    if key == "STATUS_NSV_GOLD_DIR":
-        return _env("UPC_FLOW_GOLD_DIR").rstrip("/") or f"{gold}/Latest_v2"
+    if key == "STATUS_WFM_GOLD_DIR":                  # WFM pipeline: one gold folder per survey (wfm_flow)
+        return _env("WFM_GOLD_SURVEY_ROOT").rstrip("/") or WFM_GOLD_ROOT
+    if key == "STATUS_NSV_GOLD_DIR":                  # NSV pipeline (upc_flow): one gold folder per survey
+        return _env("UPC_FLOW_GOLD_ROOT").rstrip("/") or NSV_GOLD_ROOT
     if key == "STATUS_DIC_ROOT" and _env("S3_DB_TABLES_DIR"):
         db = _env("S3_DB_TABLES_DIR").rstrip("/")
         return db[: -len("/Latest")] if db.endswith("/Latest") else db

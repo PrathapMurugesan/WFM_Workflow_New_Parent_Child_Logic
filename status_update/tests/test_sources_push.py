@@ -63,7 +63,7 @@ def test_write_back_replaces_the_pushed_surveys_in_latest_and_the_newest_dated_c
 @pytest.fixture
 def two_sources(monkeypatch, tmp_path):
     for key in ["STATUS_SOURCES", "STATUS_PUSH", "S3_GOLD_OUTPUT_DIR", "UPC_FLOW_GOLD_DIR", "STATUS_WFM_GOLD_DIR",
-                "STATUS_NSV_GOLD_DIR"]:
+                "STATUS_NSV_GOLD_DIR", "WFM_GOLD_SURVEY_ROOT", "UPC_FLOW_GOLD_ROOT"]:
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setattr(config, "ENV_FILE", tmp_path / "none.env")
     monkeypatch.setenv("S3_GOLD_OUTPUT_DIR", "s3://b/Gold")
@@ -85,10 +85,10 @@ def two_sources(monkeypatch, tmp_path):
 
 def test_both_sources_wfm_pushed_nsv_s3_only(two_sources):
     assert cli.main(["--db", "dhms_staging"]) == 0
-    assert two_sources["run"] == [("wfm", "s3://b/Gold/Latest", False, False),
-                                  ("nsv", "s3://b/Gold/Latest_v2", True, False)]
+    assert two_sources["run"] == [("wfm", config.WFM_GOLD_ROOT, False, False),
+                                  ("nsv", config.NSV_GOLD_ROOT, True, False)]
     assert two_sources["push"] == [([config.RIS_VIEW_NAME], False, "dhms_staging")]
-    assert two_sources["back"] == ["s3://b/Gold/Latest"]
+    assert two_sources["back"] == [config.WFM_GOLD_ROOT]
 
 
 def test_dry_run_and_no_push(two_sources):
@@ -114,3 +114,40 @@ def test_placeholder_switched_per_source_and_restored(monkeypatch):
     pipeline.run(config.Settings.from_env(source="nsv"))
     pipeline.run(config.Settings.from_env(source="wfm"))
     assert seen == [True, False] and gold_config.SURVEY_ID_PLACEHOLDER == before
+
+
+def _survey_folder(root, zone, upc, survey, ids, latest=True):
+    folder = root / f"Zone={zone}" / "Phase=1" / "Cycle=1" / f"UPC={upc}"
+    df = view_rows(ids, ["open"] * len(ids), ["1"] * len(ids), survey=survey)
+    paths = [folder / "Latest", folder / "year=2026/month=12/day=24"] if latest else [folder]
+    for p in paths:
+        p.mkdir(parents=True, exist_ok=True)
+        df.to_csv(p / "ris_view_data.csv", index=False)
+    return folder
+
+
+def test_per_survey_root_read_and_written_back_per_survey(tmp_path):
+    from status_update import surveys
+    root = tmp_path / "Pipline_survey"
+    a = _survey_folder(root, "A", "N_1", ("UA", "SA", SS), ["a-open"])
+    b = _survey_folder(root, "B", "N_2", ("UB", "SB", SS), ["b-open"])
+    (root / "status_update").mkdir()
+    view_rows(["x"], ["open"], ["1"]).to_csv(root / "status_update" / "ris_view_data.csv", index=False)  # not a survey
+    locs = surveys.gold_locations(root, "ris_view_data")
+    assert [p.parent.parent.name for p in locs] == ["UPC=N_1", "UPC=N_2"]                # Latest/ of each survey
+    assert len(surveys.ris_surveys(root)) == 1                                           # same upc/phase/cycle rows
+    pushed = view_rows(["a-db", "a-close"], ["open", "close"], ["0", "1"], survey=("UA", "SA", SS))
+    push.write_back(root, {config.RIS_VIEW_NAME: pushed})
+    for folder in ("Latest", "year=2026/month=12/day=24"):
+        got_a = pd.read_csv(a / folder / "ris_view_data.csv", dtype=str)
+        got_b = pd.read_csv(b / folder / "ris_view_data.csv", dtype=str)
+        assert sorted(got_a["id"]) == ["a-close", "a-db"]                               # survey A rebuilt
+        assert got_b["id"].tolist() == ["b-open"]                                       # survey B untouched
+
+
+def test_per_survey_root_without_latest_folder(tmp_path):
+    from status_update import surveys
+    root = tmp_path / "Processed_surveys"
+    _survey_folder(root, "A", "N_1", ("UA", "SA", SS), ["a"], latest=False)
+    locs = surveys.gold_locations(root, "ris_view_data")
+    assert [p.parent.name for p in locs] == ["UPC=N_1"]

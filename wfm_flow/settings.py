@@ -53,6 +53,9 @@ DEFAULTS = {
     "WFM_CONTINUE_ON_WARNING": "bronze,silver,images",
     # local folder of the processed log, the Postgres rows and the migration manifests (relative to the repo)
     "WFM_WORK_DIR": "logs/wfm",
+    # gold of every WFM survey in its own folder: <root>/Zone=<z>/Phase=<p>/Cycle=<c>/UPC=<upc>/ (+ Latest/ and
+    # year=/month=/day=/ inside); push_gold pushes from that folder. Empty = the shared S3_GOLD_OUTPUT_DIR of .env
+    "WFM_GOLD_SURVEY_ROOT": "s3://dhms-new-stgae/DHMS/NSV/Gold/Pipline_survey/",
 }
 
 

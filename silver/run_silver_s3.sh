@@ -38,7 +38,12 @@ MASTER_PROJECT_S3="${MASTER_PROJECT_S3:-}"
 
 EXCEL=0
 CSV=1
-PULL_PREVIOUS=1
+# SILVER_PULL_PREVIOUS=1: copy the other UPCs' silver tables to the local disk first (16-23 GB). Not needed: the
+# display_defect_id counter reads them from S3 itself (common/display_ids.py). Default 0 = no copy (--no-previous).
+PULL_PREVIOUS="${SILVER_PULL_PREVIOUS:-0}"
+# SILVER_KEEP_LOCAL=1: keep the local bronze copy / silver output after the run. Default 0 = removed once in S3, so
+# nothing of the survey stays on the EC2 disk.
+KEEP_LOCAL="${SILVER_KEEP_LOCAL:-0}"
 
 WORK_DIR="${WORK_DIR:-$HOME/nsv_work}"
 CODE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -200,6 +205,18 @@ export SILVER_S3_ROOT="${S3_OUT_ROOT}"
 RC=$?
 if [[ "$RC" != 0 ]]; then
   echo "ERROR: Silver validation failed (exit $RC); previous S3 output preserved."
+  # the dq report / batch of the failed run go to S3 (Silver/_failed/<part>/), not kept on the EC2 disk
+  FAILED_S3="${S3_OUT_ROOT}/_failed/${PART}/"
+  if [[ -d "${LOCAL_OUT}" ]]; then
+    aws s3 sync "${LOCAL_OUT}/dq/" "${FAILED_S3}dq/" --region "$REGION" --only-show-errors --delete 2>/dev/null || true
+    LAST_BATCH="$(ls -t "${LOCAL_OUT_ROOT}/_batches/"batch=*.csv 2>/dev/null | head -1)"
+    [[ -n "$LAST_BATCH" ]] && aws s3 cp "$LAST_BATCH" "${FAILED_S3}" --region "$REGION" --only-show-errors || true
+    echo "  dq report of the failed run: ${FAILED_S3}"
+  fi
+  if [[ "$KEEP_LOCAL" != 1 ]]; then
+    rm -rf "${LOCAL_IN}" "${LOCAL_OUT}" "${LOCAL_OUT_ROOT}/_batches" "${WORK_DIR}/master" "${WORK_DIR}/tracker"
+    echo "  local copy removed"
+  fi
   exit 3
 fi
 
@@ -232,5 +249,11 @@ aws s3 ls "${S3_OUT}" --recursive --region "$REGION" \
     | sed "s#${SILVER_PREFIX}/##"
 
 echo -e "\nmain.py exit code: ${RC} (0 = all ok, 1 = see run.log / batch csv)"
+
+# nothing of the survey kept on the EC2 disk: everything is in S3 now (SILVER_KEEP_LOCAL=1 keeps it)
+if [[ "$KEEP_LOCAL" != 1 ]]; then
+  rm -rf "${LOCAL_IN}" "${LOCAL_OUT}" "${LOCAL_OUT_ROOT}/_batches" "${WORK_DIR}/master" "${WORK_DIR}/tracker"
+  echo "Local copy removed (${LOCAL_IN}, ${LOCAL_OUT}, batch report, master / tracker copies)"
+fi
 
 exit $RC

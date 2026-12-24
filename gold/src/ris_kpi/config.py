@@ -9,9 +9,9 @@ An environment variable of the same name wins over the .env value; without .env 
   UPC_LIST_FILE       the survey list, relative to the repository root (default upc_to_run.csv) or absolute
   DROP_ROWS_WITHOUT_IDS  True (default): ris_view_data / ris_trends_data rows with an empty upc_id / survey_id /
                       survey_source_id are dropped (logged); False: they are kept with the empty ids (logged)
-  SURVEY_ID_FALLBACK  True (default): one upc + phase + cycle with several survey_schedule_ids in survey_data_map ->
-                      the id picked by wfm_survey_schedule (same upc; current_status 'Survey Final Approved', else
-                      'Validation in Progress'); False: survey_id left empty for it (common/db_ids.survey_id_lookup)
+  SURVEY_ID_STATUSES  survey_id = wfm_survey_schedule.id with the same upc + survey_phase + survey_cycle and one of
+                      these current_status values, first one preferred (default 'Survey Final Approved,Survey Interim
+                      Approved'; upc_flow sets 'Survey Final Approved'). SURVEY_ID_FALLBACK is no longer used.
 
 AWS credentials are not set here: boto3 finds them itself (the EC2 instance role, or `aws configure` locally).
 """
@@ -72,7 +72,7 @@ if STORAGE == "s3":
     #   S3_GOLD_OUTPUT_DIR   output: every table (silver status tables, intermediate_10m_data, ris_view_data,
     #                        ris_trends_data), saved as <dir>/year=YYYY/month=MM/day=DD/<table>.csv (run date) +
     #                        <dir>/Latest/<table>.csv (common/storage.py); the newest copy is read back on the next run
-    DB_TABLES_DIR = env_s3("S3_DB_TABLES_DIR", "s3://dhms-new-stgae/NSV/DHMS/DIC_Staging/Latest")
+    DB_TABLES_DIR = env_s3("S3_DB_TABLES_DIR", "s3://dhms-new-stgae/DHMS/DIC/PROD/Latest")
     SILVER_INPUT_DIR = env_s3("S3_SILVER_INPUT_DIR", "s3://dhms-new-stgae/DHMS/NSV/Silver")
     GOLD_OUTPUT_DIR = env_s3("S3_GOLD_OUTPUT_DIR", "s3://dhms-new-stgae/DHMS/NSV/Gold")
     SILVER_STATUS_ROOT = GOLD_OUTPUT_DIR     # silver tables (all UPCs stacked) + status columns
@@ -110,9 +110,9 @@ UPC_LIST_FILE = ROOT_DIR / (os.getenv("UPC_LIST_FILE") or "upc_to_run.csv").stri
 # ris_view_data and ris_trends_data: True = rows with an empty upc_id / survey_id / survey_source_id are dropped,
 # False = kept with the empty ids (logged either way). Set in .env.
 DROP_ROWS_WITHOUT_IDS = env_bool("DROP_ROWS_WITHOUT_IDS", True)
-# survey_id (ris_view_data, ris_trends_data) when survey_data_map has several survey_schedule_ids for one
-# upc + phase + cycle: True = pick one by wfm_survey_schedule (same upc; current_status 'Survey Final Approved', else
-# 'Validation in Progress'; wfm_survey_schedule is then read from DB_TABLES_DIR), False = leave it empty. Set in .env.
+# survey_id (ris_view_data, ris_trends_data) = wfm_survey_schedule.id (DB_TABLES_DIR) with the same upc +
+# survey_phase + survey_cycle and a current_status of SURVEY_ID_STATUSES (common/db_ids.survey_id_lookup).
+# SURVEY_ID_FALLBACK is kept only so old .env files still load; it no longer changes anything.
 SURVEY_ID_FALLBACK = env_bool("SURVEY_ID_FALLBACK", True)
 # True = a row still without survey_id gets the placeholder '<UPC>_P<phase>_C<cycle>_<hash>' (the same on every run,
 # so a re-run overwrites it; common/db_ids.fill_survey_id_placeholders). Only for runs not pushed to the DB (upc_flow).

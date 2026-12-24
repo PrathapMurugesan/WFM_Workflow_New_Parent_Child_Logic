@@ -1,7 +1,8 @@
 """Which surveys to recalculate, and where their silver tables are.
 
-1. ris_surveys: every upc + phase + cycle in <RIS_INPUT_DIR>/ris_view_data.csv and ris_trends_data.csv (only those
-   three columns are read; a missing file is logged, both missing stops the run).
+1. ris_surveys: every upc + phase + cycle in <RIS_INPUT_DIR>/ris_view_data.csv and ris_trends_data.csv - or, for a
+   root of one gold folder per survey, in every survey's files (gold_locations); only those three columns are read; a
+   missing table is logged, both missing stops the run.
 2. matched_surveys: the ones whose upc had a DB change (changes.changed_upcs).
 3. find_silver_folders: the zone is not known, so every <SILVER_ROOT>/Zone=*/ is tried:
        <SILVER_ROOT>/Zone=<z>/Phase=<phase>/Cycle=<cycle>/UPC=<upc with _>/<SILVER_SUBFOLDER>/
@@ -26,16 +27,42 @@ def _keys(df):
                          "cycle": to_str_id(df["cycle"].astype("string").str.strip())}).replace("", pd.NA)
 
 
+def gold_locations(gold_dir, name):
+    """The <name>.csv files of a gold folder: [<gold_dir>/<name>.csv] when it is there, else (a root of one folder
+    per survey) <root>/Zone=*/Phase=*/Cycle=*/UPC=*/Latest/<name>.csv, or <...>/UPC=*/<name>.csv when the survey
+    folder has no Latest/ (upc_flow). The dated history (year=/month=/day=) and status_update/ are not read."""
+    direct = join(gold_dir, f"{name}.csv")
+    if exists(direct):
+        return [direct]
+    found = {}
+    for f in list_files(gold_dir):
+        parts = str(f).replace("\\", "/").split("/")
+        if parts[-1] != f"{name}.csv":
+            continue
+        if len(parts) >= 3 and parts[-2] == "Latest" and parts[-3].startswith("UPC="):
+            survey = "/".join(parts[:-2])
+        elif len(parts) >= 2 and parts[-2].startswith("UPC="):
+            survey = "/".join(parts[:-1])
+        else:
+            continue
+        if survey not in found or parts[-2] == "Latest":               # Latest/ preferred over the folder itself
+            found[survey] = f
+    return sorted(found.values(), key=str)
+
+
 def ris_surveys(ris_input_dir):
-    """upc + phase + cycle of the RIS tables, with the tables each one is in (column 'in_tables')."""
+    """upc + phase + cycle of the RIS tables, with the tables each one is in (column 'in_tables'). ris_input_dir is
+    one gold folder or a root of one folder per survey (gold_locations)."""
     frames = []
     for name in config.RIS_INPUT_TABLES:
-        location = join(ris_input_dir, f"{name}.csv")
-        if not exists(location):
-            log.warning("No %s — its surveys are not considered", location)
+        locations = gold_locations(ris_input_dir, name)
+        if not locations:
+            log.warning("No %s.csv in %s — its surveys are not considered", name, ris_input_dir)
             continue
-        keys = _keys(read_text_table(location, columns=KEYS)).dropna().drop_duplicates()
-        log.info("%s: %s upc + phase + cycle combinations (%s)", name, len(keys), location)
+        keys = pd.concat([_keys(read_text_table(loc, columns=KEYS)) for loc in locations],
+                         ignore_index=True).dropna().drop_duplicates()
+        log.info("%s: %s upc + phase + cycle combinations (%s file(s) in %s)", name, len(keys), len(locations),
+                 ris_input_dir)
         frames.append(keys.assign(in_tables=name))
     if not frames:
         raise FileNotFoundError(f"Neither {' nor '.join(config.RIS_INPUT_TABLES)}.csv in {ris_input_dir}")

@@ -132,5 +132,6 @@ def master_tables(upc="N/9", phase="1", cycle="1"):
         "master_defect_type": pd.DataFrame({"id": ["dt-pot", "dt-crack", "dt-rough"], "survey_system": ["NSV"] * 3,
                                             "asset_type": ["Flexible Pavement", "Flexible Pavement", "Pavement (NSV)"],
                                             "defect_name": ["Pothole", "Cracking", "Roughness"]}),
-        "wfm_survey_schedule": pd.DataFrame({"id": ["sv9"], "upc": [upc], "current_status": ["Survey Final Approved"]}),
+        "wfm_survey_schedule": pd.DataFrame({"id": ["sv9"], "upc": [upc], "survey_phase": [phase],
+                                             "survey_cycle": [cycle], "current_status": ["Survey Final Approved"]}),
     }

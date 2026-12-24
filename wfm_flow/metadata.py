@@ -11,6 +11,7 @@ Values the pipeline needs (survey_details):
     zone   nsv_zone_id -> master_zone.zone_code        (no nsv_zone_id: upc_project_zone.project_id -> nsv_zone_id)
     phase  wfm_survey_schedule.survey_phase            -> '1'
     cycle  wfm_survey_schedule.survey_cycle            -> '2'
+    end    wfm_survey_schedule.scheduled_date          -> NSV_SURVEY_END_DATE of the run (silver: detected_on)
 Ready (eligibility) - both must hold, else the survey is not fetched (files may be incomplete or still change):
     1. wfm_survey_schedule.current_status is one of WFM_FINAL_STATUSES (default 'Survey Final Approved,
        Survey Interim Approved'),
@@ -408,7 +409,8 @@ def survey_details(schedule):
             "ro": schedule.get("_ro_name"), "state": schedule.get("_state_name"), "piu": schedule.get("_piu_name"),
             "current_status": schedule.get("current_status"),
             "survey_start_date": schedule.get("actual_survey_start_date") or schedule.get("actual_start_date"),
-            "survey_end_date": schedule.get("actual_survey_end_date") or schedule.get("actual_end_date")}
+            # end date = detected_on of silver / gold: wfm_survey_schedule.scheduled_date only (as the NSV pipeline)
+            "survey_end_date": schedule.get("scheduled_date")}
 
 
 # =============================================================================

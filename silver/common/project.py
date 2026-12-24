@@ -875,7 +875,7 @@ class Project:
         """(start, end, source) of the survey:
            start = NSV_SURVEY_START_DATE (WFM schedule actual_survey_start_date, else actual_start_date), else the D2
                    'Inputs (Thresholds)' 'Date of Survey'
-           end   = NSV_SURVEY_END_DATE (WFM schedule actual_survey_end_date, else actual_end_date) ONLY
+           end   = NSV_SURVEY_END_DATE (wfm_survey_schedule.scheduled_date) ONLY
            Never master_upc_project, the D2 comparison sheets, the tracker, D4 or D1.
            No end date -> detected_on missing -> Silver stops (Gold identifies a survey by its detected_on)."""
         env_start = read_dates([os.environ.get('NSV_SURVEY_START_DATE') or None]).iloc[0]

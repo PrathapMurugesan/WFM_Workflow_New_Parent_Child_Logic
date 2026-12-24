@@ -103,7 +103,7 @@ def run_project(args, steps, project_dir=None):
             if not prj.tracker_ctx.get('survey_end_date'):
                 # detected_on = survey end date: Gold identifies a survey by upc + phase + cycle + detected_on
                 raise ValueError("Survey end date missing: it comes only from the WFM schedule "
-                                 f"(NSV_SURVEY_END_DATE = actual_survey_end_date / actual_end_date) - {prj.survey_date_range[2]}")
+                                 f"(NSV_SURVEY_END_DATE = wfm_survey_schedule.scheduled_date) - {prj.survey_date_range[2]}")
             print(f"  Survey dates: {prj.tracker_ctx['survey_start_date']} → {prj.tracker_ctx['survey_end_date']} "
                   f"({prj.survey_date_range[2]})")
             prj.print_thresholds()

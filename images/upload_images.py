@@ -1,7 +1,8 @@
 """Upload the breach images of one survey to the DHMS CDN and write the CDN urls into the silver tables.
 
 Same as the old-format pipeline (src/output/image_uploader.py), for the new format:
-  - tables:  master_pothole (defect_type 'pothole') and master_cracking_10m (defect_type 'cracking')
+  - tables:  master_pothole (defect_type 'pothole'); master_cracking_10m (defect_type 'cracking') is commented out
+             in TABLES: cracking is not in gold, so its images are not uploaded
   - rows:    breach rows only (display_defect_id set) that have an image_name
   - files:   found by name in the bronze image lists d4_images_pothole_images / d4_images_crack_images
              (file_name -> image_path, the raw S3 file)
@@ -31,7 +32,10 @@ import pandas as pd
 import requests
 
 DEFAULT_UPLOAD_URL = "https://nhaidhms-stage-api.dic.org.in/defects/images/upload"
-TABLES = [("master_pothole", "pothole"), ("master_cracking_10m", "cracking")]
+TABLES = [
+    ("master_pothole", "pothole"),
+    # ("master_cracking_10m", "cracking"),   # cracking is not in gold (RIS KPI): its images are not uploaded to the CDN
+]
 IMAGE_LISTS = {"pothole": "d4_images_pothole_images", "cracking": "d4_images_crack_images"}
 SEPARATOR = ", "                              # silver config.IMAGE_SEPARATOR
 CACHE_FILE = "image_uploads.csv"

@@ -39,7 +39,8 @@ def fixture(home):
                                       "survey_start_date":[DATE],"survey_end_date":[DATE]})
     csv(db/"master_survey_system.csv", {"id":["system-1"],"system_code":["NSV"]})
     csv(db/"survey_data_map.csv", {"survey_schedule_id":["survey-1"],"upc":[UPC],"phase":[1],"cycle":[1],"survey_date":[DATE]})
-    csv(db/"wfm_survey_schedule.csv", {"id":[],"upc":[],"current_status":[]})
+    csv(db/"wfm_survey_schedule.csv", {"id":["survey-1"],"upc":[UPC],"survey_phase":[1],"survey_cycle":[1],
+                                       "current_status":["Survey Final Approved"]})
     csv(db/"master_defect_type.csv", {"id":["rough","rut","rav"],"survey_system":["NSV"]*3,
             "asset_type":["Flexible Pavement"]*3,"defect_name":["Roughness","Rutting","Ravelling/ Stripping"]})
     csv(db/"udm_defect_reference.csv", {"id":[],"defect_collection":[],"defect_id":[],"upc":[]})

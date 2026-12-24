@@ -19,7 +19,7 @@ Every S3 layer is built first; the database is written only after gold (push_sil
 | `gold/` | `gold` | run | case statuses + RIS KPIs → `ris_view_data`, `ris_trends_data` in S3; then the DB ids of rows already in the DB (`sync-db-ids`) |
 | `push_gold/` | `push_gold` | run | KPIs → `ris_view_kpi`, `ris_trends_kpi` |
 | `pipeline/`, `run.py` | — | — | order, controls, logs |
-| `wfm_flow/` | cron | survey | WFM surveys that are final approved → the stages above (`Gold/Latest`, pushed) |
+| `wfm_flow/` | cron | survey | WFM surveys that are final approved → the stages above (gold per survey: `Gold/Pipline_survey/Zone=/Phase=/Cycle=/UPC=/`, pushed) |
 | `upc_flow/` | by hand | survey | a list of UPCs from the NSV downloads → bronze … gold (`Gold/Latest_v2`, never pushed) |
 | `status_update/` | cron | day | surveys whose defect cases changed in the DB since the previous DB pull → gold rebuilt; WFM surveys pushed to the DB (`status_update/README.md`) |
 
@@ -91,7 +91,7 @@ python run.py --no-write                   # first run: everything except the da
 ```
 
 The EC2 role needs: S3 read on the raw bucket, read/write on `DHMS/NSV/Bronze|Silver|Gold/`, read on
-`NSV/DHMS/DIC_Staging/Latest/`, and `secretsmanager:GetSecretValue` when `DB_SECRET_NAME` is used. The DB user needs
+`DHMS/DIC/PROD/Latest/`, and `secretsmanager:GetSecretValue` when `DB_SECRET_NAME` is used. The DB user needs
 SELECT on `master_upc_project`, SELECT / INSERT / DELETE on the DLM tables, SELECT / INSERT / UPDATE on the KPI tables.
 
 ## Settings (`.env`, one file for every stage)

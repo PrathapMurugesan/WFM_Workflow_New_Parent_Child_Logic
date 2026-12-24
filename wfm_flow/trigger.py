@@ -212,9 +212,11 @@ def run_survey(cfg, d, o):
     go_on = {x.strip() for x in cfg.get("WFM_CONTINUE_ON_WARNING").split(",") if x.strip()}
     log_dir = cfg.s.path("LOG_DIR", "logs")
     # SURVEY_ID_OVERRIDE: gold takes this survey's id from here (the live wfm_survey_schedule row the trigger read)
-    # instead of looking it up in the DIC_Staging copy, which can be older than the survey (gold common/db_ids.py)
+    # instead of looking it up in the DB export copy (DHMS/DIC/PROD), which can be older than the survey (gold common/db_ids.py)
     env = {**os.environ, "RAW_S3_ROOT": cfg.stage_root(), "PYTHONIOENCODING": "utf-8",
            "SURVEY_ID_OVERRIDE": f"{d['upc']}|{d['phase']}|{d['cycle']}={d['survey_id']}"}
+    if cfg.get("WFM_GOLD_SURVEY_ROOT"):          # gold / push_gold of this survey in its own folder (pipeline/stages.py)
+        env["GOLD_SURVEY_ROOT"] = cfg.get("WFM_GOLD_SURVEY_ROOT").rstrip("/")
     for key, field in (("NSV_SURVEY_START_DATE", "survey_start_date"), ("NSV_SURVEY_END_DATE", "survey_end_date")):
         if d.get(field):
             env[key] = str(d[field])

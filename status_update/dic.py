@@ -1,4 +1,4 @@
-"""The DB export (DIC_Staging): one folder per daily pull, plus Latest/.
+"""The DB export (DHMS/DIC/PROD): one folder per daily pull, plus Latest/.
 
     <DIC_ROOT>/year=2026/month=11/day=26/udm_defect_reference.csv     (or .parquet; or part files in a
                                                                       udm_defect_reference/ folder of the day)

@@ -72,7 +72,7 @@ if STORAGE == "s3":
     #   S3_GOLD_OUTPUT_DIR   output: every table (silver status tables, intermediate_10m_data, ris_view_data,
     #                        ris_trends_data), saved as <dir>/year=YYYY/month=MM/day=DD/<table>.csv (run date) +
     #                        <dir>/Latest/<table>.csv (common/storage.py); the newest copy is read back on the next run
-    DB_TABLES_DIR = env_s3("S3_DB_TABLES_DIR", "s3://dhms-new-stgae/DHMS/DIC/PROD/Latest")
+    DB_TABLES_DIR = env_s3("S3_DB_TABLES_DIR", "s3://dhms-new-stgae/NSV/DHMS/DIC_Staging/Latest")
     SILVER_INPUT_DIR = env_s3("S3_SILVER_INPUT_DIR", "s3://dhms-new-stgae/DHMS/NSV/Silver")
     GOLD_OUTPUT_DIR = env_s3("S3_GOLD_OUTPUT_DIR", "s3://dhms-new-stgae/DHMS/NSV/Gold")
     SILVER_STATUS_ROOT = GOLD_OUTPUT_DIR     # silver tables (all UPCs stacked) + status columns

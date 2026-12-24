@@ -1,7 +1,7 @@
 """DB tables exported from the DHMS database by a separate job, read on every run from DB_TABLES_DIR (config.py).
 Nothing is kept locally.
 
-    S3     <DB_TABLES_DIR>/<table>.csv|.parquet  (DHMS/DIC/PROD/Latest: always the latest export)
+    S3     <DB_TABLES_DIR>/<table>.csv|.parquet  (DHMS/DIC_Staging/Latest: always the latest export)
     local  <DB_TABLES_DIR>/<table>.csv|.parquet, or else the newest dated snapshot
            <DB_TABLES_DIR>/<table>/<YYYY>/<MM>/<DD>/<table>.csv|.parquet (raw_db_tables layout of the DB pull)
 

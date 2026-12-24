@@ -30,7 +30,7 @@ updates rows in it (see [New and existing surveys](#new-and-existing-surveys-sce
 
 | | S3 location | Contents |
 |---|---|---|
-| in | `DHMS/DIC/PROD/Latest/` | DB tables from the DB export job: `dlm_defect_case`, `udm_defect_reference` (statuses), `master_upc_project`, `master_survey_system`, `survey_data_map`, `master_defect_type` (UPC filter, UPC lengths, DB id columns) |
+| in | `NSV/DHMS/DIC_Staging/Latest/` | DB tables from the DB export job: `dlm_defect_case`, `udm_defect_reference` (statuses), `master_upc_project`, `master_survey_system`, `survey_data_map`, `master_defect_type` (UPC filter, UPC lengths, DB id columns) |
 | in | `DHMS/NSV/Silver/` | silver tables (parquet), one folder per survey: `Zone=/Phase=/Cycle=/UPC=/dlm_kpi_new/` (see below) |
 | in + out | `DHMS/NSV/Gold/` (`Latest/` and `year=YYYY/month=MM/day=DD/`) | every output table: the 5 silver status tables (all UPCs stacked + `defect_reference_id`, `current_status`, `final_status`), `intermediate_10m_data.csv`, `ris_view_data.csv`, `ris_trends_data.csv` |
 
@@ -70,7 +70,7 @@ Tables used:
 - **`DHMS/NSV/Silver/`:** `s3:GetObject` and **`s3:ListBucket`**, to find the UPC folders.
 - **`DHMS/NSV/Gold/`:** `s3:GetObject`, `s3:PutObject` and `s3:ListBucket`.
   - Without ListBucket here, the `Latest/` copy is read instead of the newest dated copy. That still works, because every run writes both.
-- **`DHMS/DIC/PROD/Latest/`:** `s3:GetObject`.
+- **`NSV/DHMS/DIC_Staging/Latest/`:** `s3:GetObject`.
 
 > If the role cannot read the gold folder, S3 answers as if nothing was saved, so the run treats every survey as new.
 > After the first run on a new machine or role, check the log line `Surveys: ... in silver, ... in ris_view_data, ... new`.
@@ -255,7 +255,7 @@ A survey is one `upc` + `phase` + `cycle` + `defect_detected_on`. The RIS view c
 
 Run it by hand after every `ris-kpi run`. It compares two sets of tables:
 - **run_data:** the newest `ris_view_data` / `ris_trends_data`;
-- **kpi_data:** the DB exports `ris_view_kpi` / `ris_trends_kpi` in `DHMS/DIC/PROD/Latest/`.
+- **kpi_data:** the DB exports `ris_view_kpi` / `ris_trends_kpi` in `NSV/DHMS/DIC_Staging/Latest/`.
 
 A run_data row whose key matches a kpi_data row takes that row's `id` and `created_at`.
 

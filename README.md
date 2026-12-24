@@ -91,7 +91,7 @@ python run.py --no-write                   # first run: everything except the da
 ```
 
 The EC2 role needs: S3 read on the raw bucket, read/write on `DHMS/NSV/Bronze|Silver|Gold/`, read on
-`DHMS/DIC/PROD/Latest/`, and `secretsmanager:GetSecretValue` when `DB_SECRET_NAME` is used. The DB user needs
+`NSV/DHMS/DIC_Staging/Latest/`, and `secretsmanager:GetSecretValue` when `DB_SECRET_NAME` is used. The DB user needs
 SELECT on `master_upc_project`, SELECT / INSERT / DELETE on the DLM tables, SELECT / INSERT / UPDATE on the KPI tables.
 
 ## Settings (`.env`, one file for every stage)

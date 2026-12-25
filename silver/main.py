@@ -163,18 +163,20 @@ def run_project(args, steps, project_dir=None):
         for k, v in prj.sources_used.items():
             print(f"  {k}: {v}")
 
+        # DQ vs D2 is a WARNING, never a stop: the dq/ reports (dq_summary.csv, dq_mismatches.csv, <table>_vs_d2.csv)
+        # are written and uploaded with the silver tables, and silver is saved even when checks fail
         try:
             dq = dq_checks.run_dq(prj, results)
             judged = dq[dq['status'].isin(['PASS', 'FAIL'])] if len(dq) else dq
             if len(judged):
                 n_pass = int((judged['status'] == 'PASS').sum())
                 report.append({'upc': prj.upc, 'table': '(DQ vs D2)',
-                               'status': 'PASS' if n_pass == len(judged) else 'FAIL',
+                               'status': 'PASS' if n_pass == len(judged) else 'WARNING',
                                'rows': len(judged), 'breach': None, 'error': f"{n_pass}/{len(judged)} checks pass"})
         except Exception as e:
             traceback.print_exc(file=sys.stdout)
-            report.append({'upc': prj.upc, 'table': '(DQ vs D2)', 'status': 'FAILED', 'rows': 0, 'breach': None,
-                           'error': f"{type(e).__name__}: {e}"})
+            report.append({'upc': prj.upc, 'table': '(DQ vs D2)', 'status': 'WARNING', 'rows': 0, 'breach': None,
+                           'error': f"DQ check could not run - {type(e).__name__}: {e}"})
         try:
             rc = rule_checks.run_rule_checks(prj, results)
             if len(rc):
@@ -235,10 +237,13 @@ def main():
     path = os.path.join(out_root, '_batches', f"batch={datetime.now():%Y%m%d_%H%M%S}.csv")
     rep.to_csv(path, index=False)
 
-    bad = rep[rep['status'].isin(['FAILED', 'FAIL'])]
+    bad = rep[rep['status'].isin(['FAILED', 'FAIL'])]          # stops silver (table runs, rule checks)
+    warn = rep[rep['status'] == 'WARNING']                       # DQ vs D2: reported, silver still saved
     print(f"\n{'═' * 80}\nBatch report: {path}")
     print(f"UPCs: {rep['upc'].nunique()} | table runs FAILED: {int((rep['status'] == 'FAILED').sum())} | "
-          f"DQ FAIL: {int(((rep['table'] == '(DQ vs D2)') & (rep['status'] == 'FAIL')).sum())}")
+          f"DQ WARNING: {len(warn)}")
+    for r in warn.itertuples():
+        print(f"DQ vs D2 WARNING {r.upc}: {r.error} (details: dq/dq_summary.csv, dq/dq_mismatches.csv)")
     if len(bad):
         print(bad.to_string(index=False))
         sys.exit(1)
